@@ -1,6 +1,11 @@
 <section>
   <h1>News</h1>
   <p><a href={~p"/"}>Home</a></p>
+  <nav>
+    <%= for page <- @custom_pages do %>
+      <a href={"/pages/#{page.slug}"}><%= page.title %></a>
+    <% end %>
+  </nav>
 </section>
 
 <section :if={@announcement}>
