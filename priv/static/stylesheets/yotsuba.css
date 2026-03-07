@@ -2,6 +2,15 @@ body {
 	background: #ffe url('img/fade-yotsuba.png') repeat-x 50% 0%;
 	color: #800000;
 }
+
+.hide-thread-link {
+   color: #800000 !important;
+}
+
+.post-btn {
+   color: #800000 !important; 
+}
+
 a:link, a:visited, .intro a.email span.name {
 	color: #0000ff;
 }

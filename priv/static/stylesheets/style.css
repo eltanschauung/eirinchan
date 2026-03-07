@@ -1,3 +1,4 @@
+
 body {
   background: #EEF2FF url('img/fade-blue.png') repeat-x 50% 0%;
   color: black;
@@ -7,9 +8,24 @@ body {
   padding-left: 4px;
   padding-right: 4px;
 }
-
+.flag {
+  image-rendering: pixelated;
+  width: 16px;
+  height: 11px;
+}
 .hidden {
   display: none;
+}
+
+.rotate {   animation: rotation 1s infinite linear;   display: inline-block;   overflow: hidden;
+  word-break: break-all;
+  color: #AF0A0F;
+  font-size: 11pt;
+  font-weight: bold;
+  max-width: 100%;}  @keyframes rotation {   from {     transform: rotateX(0deg);   }   to {     transform: rotateX(359deg);   } }
+
+.glow {
+	text-shadow:2px 2px 8px #00fe20, 0px 0px 2px #00fe20;
 }
 
 a,a:visited {
@@ -25,6 +41,10 @@ a.post_no {
   text-decoration: none;
   margin: 0;
   padding: 0;
+}
+
+.image_id {
+  margin-left:4px;
 }
 
 .intro a.post_no {
@@ -74,6 +94,12 @@ header div.subtitle,h1 {
   color: #AF0A0F;
   text-align: center;
 }
+
+#blotterContainer {
+  color: #AF0A0F;
+  text-align: center;
+}
+
 
 header div.subtitle {
   font-size: 8pt;
@@ -144,6 +170,10 @@ form table tr td div label {
 
 .unimportant,.unimportant * {
   font-size: 10px;
+}
+
+.unimportant2,.unimportant2 * {
+  font-size: 13px;
 }
 
 .file {
@@ -270,6 +300,7 @@ div.post.reply div.body {
   margin-top: 0.8em;
   padding-right: 3em;
   padding-bottom: 0.3em;
+  overflow:hidden;
 }
 
 div.post.reply.highlighted {
@@ -285,8 +316,8 @@ div.post {
 }
 
 div.post div.body {
-  word-wrap: break-word;
   white-space: pre-wrap;
+  word-wrap: break-word;
 }
 
 div.post.reply {
@@ -306,6 +337,23 @@ span.trip {
 
 span.quote {
   color: #789922;
+}
+
+span.quote2 {
+  color: #f12232;
+}
+
+span.truth {
+  color: #ff0000;
+}
+
+span.truthblue {
+  color: #000db3;
+}
+
+span.truthgold {
+  color: #a1993b;
+  font-weight: bold;
 }
 
 span.omitted {
@@ -427,6 +475,8 @@ div.pages {
   margin: 8px 0 4px 0;
   border-right: 1px solid #B7C5D9;
   border-bottom: 1px solid #B7C5D9;
+  float: left;
+  text-align: left;
 }
 
 div.pages.top {
@@ -549,7 +599,6 @@ table.mod.config-editor input[type="text"] {
   z-index: 30;
   box-shadow: 0 1px 2px rgba(0, 0, 0, .15);
   border-bottom: 1px solid;
-  background: inherit;
 }
 
 .desktop-style body {
@@ -557,7 +606,7 @@ table.mod.config-editor input[type="text"] {
 }
 
 .desktop-style .sub {
-  background: inherit;
+  margin-top: 5em;
 }
 
 .desktop-style .sub .sub {
@@ -620,7 +669,7 @@ pre {
   margin: 0;
 }
 
-.theme-catalog div.thread img {
+.theme-catalog div.thread img:not(.overlay-image) {
   float: none!important;
   margin: auto;
   max-height: 150px;
@@ -637,14 +686,12 @@ pre {
   margin-top: 2px;
   margin-bottom: 2px;
   padding: 2px;
-  height: 300px;
+  height: 432px;
   width: 205px;
   overflow: hidden;
   position: relative;
-  font-size: 11px;
+  font-size: 10pt;
   max-height: 300px;
-  background: rgba(182,182,182,0.12);
-  border: 2px solid rgba(111,111,111,0.34);
 }
 
 .theme-catalog div.thread strong {
@@ -661,7 +708,7 @@ pre {
   border-color: #B7C5D9;
 }
 
-.theme-catalog div.grid-size-vsmall img {
+.theme-catalog div.grid-size-vsmall img:not(.overlay-image) {
   max-height: 33%;
   max-width: 95%
 }
@@ -671,7 +718,7 @@ pre {
   max-height: 148px;
 }
 
-.theme-catalog div.grid-size-small img {
+.theme-catalog div.grid-size-small img:not(.overlay-image) {
   max-height: 33%;
   max-width: 95%
 }
@@ -681,14 +728,14 @@ pre {
   max-height: 192px;
 }
 
-.theme-catalog div.grid-size-large img {
+.theme-catalog div.grid-size-large img:not(.overlay-image) {
   max-height: 40%;
   max-width: 95%
 }
 
 .theme-catalog div.grid-size-large {
-  min-width: 256px; max-width: 256px;
-  max-height: 384px;
+  min-width: 144px; max-width: 176px;
+  max-height: 352px;
 }
 
 .theme-catalog img.thread-image {
@@ -906,8 +953,7 @@ pre {
   display: block;
   width: 100%;
   height: 100%;
-  max-width: 620px;
-  margin: auto;
+  margin-top: 0px;
 }
 
 .mentioned {
@@ -917,6 +963,10 @@ pre {
 .poster_id {
   cursor: pointer;
   display: inline-block;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  -o-user-select: none;
   user-select: none;
 }
 .poster_id:hover {
@@ -976,7 +1026,7 @@ div.boardlist {
 }
 
 div.boardlist.bottom {
-  margin-top: 12px;
+  margin-top: 5em;
   clear: both;
 }
 
@@ -1040,20 +1090,6 @@ div.boardlist a {
 
 #watchlist-toggle, .watchThread, .watchlist-remove, #clearList, #clearGhosts {
   cursor: pointer;
-}
-
-/* Inline dice */
-.dice-option table {
-    border: 1px dotted black;
-    margin: 0;
-    border-collapse: collapse;
-}
-.dice-option table td {
-    text-align: center;
-    border-left: 1px dotted black;
-    padding-left: 2px;
-    padding-right: 2px;
-    padding-bottom: 2px;
 }
 
 #youtube-size input {
@@ -1206,7 +1242,8 @@ table.fileboard .intro a {
 
 #gallery_images img {
   opacity: 0.6;
-  transition: all 0.5s;
+  -webkit-transition: all 0.5s;
+          transition: all 0.5s;
 }
 
 #gallery_images img:hover, #gallery_images img.active {
@@ -1214,7 +1251,9 @@ table.fileboard .intro a {
 }
 
 #gallery_images img.active {
-  box-shadow: 0px 0px 29px 2px rgba(255,255,255,1);
+  -webkit-box-shadow: 0px 0px 29px 2px rgba(255,255,255,1);
+     -moz-box-shadow: 0px 0px 29px 2px rgba(255,255,255,1);
+          box-shadow: 0px 0px 29px 2px rgba(255,255,255,1);
   z-index: 1;
 }
 
@@ -1234,35 +1273,95 @@ div.mix {
 	display: inline-block;
 }
 
-.ban-reason-table {
-  margin: 10px auto;
-  border-collapse: collapse;
-  width: auto;
-  font-size: 10pt;
+.site_logo {
+  width:271px;
+  height:148px;
 }
 
-.ban-reason-table th,
-.ban-reason-table td {
-  border: 1px solid #98E;
-  padding: 4px 8px;
-  text-align: left;
+.site_logo2 {
+  width:285px;
+  height:148px;
 }
 
-.ban-reason-table th {
-  background-color: #98E;
-  color: black;
-  font-weight: bold;
+.spoiler-image {
+    width: 144px !important;
+    height: auto !important;
+    filter: blur(3px);
 }
 
-.ban-reason-table tr:nth-child(even) td {
-  background-color: #EEF2FF;
+/* This is for my updated file-selector.js (Tested on Tenkochan) */
+
+.file-thumbs {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
 }
 
-.ban-reason-table tr:nth-child(odd) td {
-  background-color: #FFFFFF;
+/* Each file container */
+.tmb-container {
+	display: block;
+	margin: 6px 0;
+	width: 100%;
 }
 
-.ban-reason-table tr:hover td {
-  background-color: #D6DAF0;
-  cursor: pointer;
+/* Control bar: remove, up, down buttons */
+.tmb-controls {
+	display: flex;
+	justify-content: flex-start;
+	gap: 6px;
+	margin-bottom: 4px;
+}
+
+/* Up/down buttons */
+.tmb-controls > .move-up-btn,
+.tmb-controls > .move-down-btn {
+	cursor: pointer;
+	background: rgba(0, 0, 0, 0.6);
+	color: white;
+	font-weight: bold;
+	padding: 2px 6px;
+	border-radius: 3px;
+	font-size: 12px;
+	user-select: none;
+}
+
+.tmb-controls > .remove-btn {
+	cursor: pointer;
+        color: rgba(0, 0, 0, 0.6);
+	font-weight: bold;
+	user-select: none;
+
+}
+
+/* Thumbnail preview box */
+.file-tmb {
+	width: 100px;
+	height: 100px;
+	background-size: cover;
+	background-position: center;
+	border: 1px solid #ccc;
+	border-radius: 4px;
+	margin-bottom: 4px;
+}
+
+/* Filename under the thumbnail */
+.tmb-filename {
+	font-size: 12px;
+	word-break: break-all;
+	text-align: center;
+}
+.tmb-controls > .strip-fn-btn {
+	cursor: pointer;
+	background: rgba(0, 0, 0, 0.6);
+	color: #fff;
+	font-weight: bold;
+	padding: 2px 6px;
+	border-radius: 3px;
+	font-size: 12px;
+	user-select: none;
+}
+
+/* new catalog search */
+.catalog_search {
+	margin-left:4px;
 }
