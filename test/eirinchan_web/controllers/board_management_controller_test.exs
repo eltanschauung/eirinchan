@@ -180,7 +180,7 @@ defmodule EirinchanWeb.BoardManagementControllerTest do
     assert light_response =~ ~s(id="stylesheet" href="/stylesheets/style.css)
     assert light_response =~ ~s(data-auto-theme-light-name="vichan")
     assert light_response =~ ~s(data-auto-theme-dark-name="tomorrow")
-    assert light_response =~ ~s(src="/js/theme-bootstrap.js)
+    assert light_response =~ ~s(src="/js/theme-preference.js)
 
     dark_response =
       conn
@@ -193,7 +193,7 @@ defmodule EirinchanWeb.BoardManagementControllerTest do
     assert dark_response =~ ~s(name="eirinchan:selected-style" content="Tomorrow")
     assert dark_response =~ ~s(data-auto-theme-light-name="vichan")
     assert dark_response =~ ~s(data-auto-theme-dark-name="tomorrow")
-    assert dark_response =~ ~s(src="/js/theme-bootstrap.js)
+    assert dark_response =~ ~s(src="/js/theme-preference.js)
   end
 
   test "an explicit board style remains stronger than the board dark default", %{conn: conn} do
@@ -215,7 +215,7 @@ defmodule EirinchanWeb.BoardManagementControllerTest do
     assert response =~ ~s(data-stylesheet="yotsuba.css")
     assert response =~ ~s(name="eirinchan:selected-style" content="Yotsuba")
     refute response =~ "data-auto-theme-dark-name"
-    refute response =~ "/js/theme-bootstrap.js"
+    refute response =~ "/js/theme-preference.js"
   end
 
   test "board pages require private cache revalidation", %{conn: conn} do
