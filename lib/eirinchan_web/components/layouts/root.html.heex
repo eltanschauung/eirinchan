@@ -5,6 +5,8 @@
 >
   <head>
     <meta charset="utf-8" />
+    <meta name="color-scheme" content={document_color_scheme(assigns)} />
+    <% theme_links = theme_links(assigns) %>
     <EirinchanWeb.PostComponents.meta_tags :if={assigns[:head_meta]} entries={assigns[:head_meta]} />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta
@@ -40,6 +42,7 @@
       rel="stylesheet"
       id={assigns[:primary_stylesheet_id]}
       href={versioned_asset(assigns[:primary_stylesheet], assigns[:asset_version])}
+      media={theme_links[:primary_media]}
       data-auto-theme-light-name={assigns[:auto_theme_light] && assigns[:auto_theme_light].name}
       data-auto-theme-light-label={assigns[:auto_theme_light] && assigns[:auto_theme_light].label}
       data-auto-theme-light-href={
@@ -53,10 +56,18 @@
           versioned_asset(assigns[:auto_theme_dark].stylesheet, assigns[:asset_version])
       }
     />
+    <link
+      :if={theme_links[:alternate]}
+      rel="stylesheet"
+      href={versioned_asset(theme_links.alternate, assigns[:asset_version])}
+      media={theme_links.alternate_media}
+      data-auto-theme-alternate
+    />
     <script
-      :if={assigns[:primary_stylesheet] && assigns[:auto_theme_dark]}
+      :if={theme_links[:automatic?]}
+      defer
       type="text/javascript"
-      src={versioned_asset("/js/theme-bootstrap.js", assigns[:asset_version])}
+      src={versioned_asset("/js/theme-preference.js", assigns[:asset_version])}
     >
     </script>
     <script
