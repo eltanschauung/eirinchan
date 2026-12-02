@@ -20,13 +20,13 @@ defmodule EirinchanWeb.Layouts do
     testorange tomorrow
   )
 
-  def document_color_scheme(assigns) do
+  def loading_background_media(assigns) do
     stylesheet = assigns[:primary_stylesheet] || assigns[:theme_stylesheet]
 
     cond do
-      automatic_theme?(assigns) -> "light dark"
-      dark_stylesheet?(stylesheet) -> "dark"
-      true -> "light"
+      automatic_theme?(assigns) -> @dark_media
+      dark_stylesheet?(stylesheet) -> "all"
+      true -> nil
     end
   end
 

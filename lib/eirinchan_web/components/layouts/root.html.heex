@@ -5,7 +5,12 @@
 >
   <head>
     <meta charset="utf-8" />
-    <meta name="color-scheme" content={document_color_scheme(assigns)} />
+    <style :if={media = loading_background_media(assigns)} id="loading-background" media={media}>
+      /* Let the body background propagate to the canvas as soon as the body exists. */
+      :where(html:not(:has(> body)), body) {
+        background-color: #1d1f21;
+      }
+    </style>
     <% theme_links = theme_links(assigns) %>
     <EirinchanWeb.PostComponents.meta_tags :if={assigns[:head_meta]} entries={assigns[:head_meta]} />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
