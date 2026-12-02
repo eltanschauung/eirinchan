@@ -92,23 +92,21 @@ defmodule EirinchanWeb.ThemeRegistry do
     "tomorrow" => %{label: "Tomorrow", stylesheet: "/stylesheets/tomorrow.css"}
   }
 
-  def all do
-    themes()
-    |> Enum.map(fn {name, theme} -> Map.put(theme, :name, name) end)
-    |> Enum.sort_by(& &1.name)
+  def all, do: theme_entries(themes())
+
+  def snapshot do
+    themes = themes()
+    default = default_theme()
+    %{themes: themes, default: default, public: public_entries(themes, default)}
   end
 
   def public_all do
-    public_theme_names()
-    |> Enum.map(&public_theme_entry/1)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq_by(& &1.label)
+    public_entries(themes(), default_theme())
   end
 
   def public_default do
-    default_theme()
-    |> public_lookup()
-    |> Kernel.||(public_all() |> List.first())
+    %{default: default, public: options} = snapshot()
+    public_lookup(default, options) || List.first(options)
   end
 
   def default_theme do
@@ -118,33 +116,56 @@ defmodule EirinchanWeb.ThemeRegistry do
     end
   end
 
-  def fetch(name) when is_binary(name) do
-    Map.get(themes(), String.trim(name))
-  end
-
+  def fetch(name) when is_binary(name), do: fetch(name, themes())
   def fetch(_name), do: nil
+
+  def fetch(name, themes) when is_binary(name), do: Map.get(themes, String.trim(name))
+  def fetch(_name, _themes), do: nil
 
   def valid_theme?(name), do: not is_nil(fetch(name))
 
-  def preload_assets(name) when is_binary(name) do
-    case fetch(name) do
-      %{preload_assets: assets} when is_list(assets) -> assets
-      _ -> []
-    end
-  end
+  def preload_assets(name), do: name |> fetch() |> theme_preload_assets()
+  def preload_assets(name, themes), do: name |> fetch(themes) |> theme_preload_assets()
 
-  def preload_assets(_name), do: []
+  defp theme_preload_assets(%{preload_assets: assets}) when is_list(assets), do: assets
+  defp theme_preload_assets(_theme), do: []
 
-  def public_lookup(identifier) when is_binary(identifier) do
-    value = String.trim(identifier)
-
-    public_all()
-    |> Enum.find(fn option ->
-      option.name == value or option.label == value
-    end)
-  end
+  def public_lookup(identifier) when is_binary(identifier),
+    do: public_lookup(identifier, public_all())
 
   def public_lookup(_identifier), do: nil
+
+  def public_lookup(identifier, options) when is_binary(identifier) do
+    value = String.trim(identifier)
+    Enum.find(options, fn option -> option.name == value or option.label == value end)
+  end
+
+  def public_lookup(_identifier, _options), do: nil
+
+  defp theme_entries(themes) do
+    themes
+    |> Enum.map(fn {name, theme} -> Map.put(theme, :name, name) end)
+    |> Enum.sort_by(& &1.name)
+  end
+
+  defp public_entries(themes, default) do
+    names =
+      case configured_public_themes(themes) do
+        [] -> detected_public_theme_names(themes)
+        names -> names
+      end
+
+    (names ++ [default])
+    |> Enum.uniq()
+    |> Enum.reject(&MapSet.member?(@hidden_public_names, &1))
+    |> Enum.flat_map(fn name ->
+      case Map.fetch(themes, name) do
+        {:ok, theme} -> [Map.put(theme, :name, name)]
+        :error -> []
+      end
+    end)
+    |> Enum.uniq_by(& &1.label)
+  end
 
   defp themes do
     installed =
@@ -173,24 +194,7 @@ defmodule EirinchanWeb.ThemeRegistry do
     Application.app_dir(:eirinchan, "priv/static/stylesheets")
   end
 
-  defp public_theme_names do
-    configured =
-      case configured_public_themes() do
-        [] -> detected_public_theme_names()
-        names -> names
-      end
-
-    default_name = default_theme()
-
-    (configured ++ [default_name])
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
-    |> Enum.filter(fn name ->
-      fetch(name) && not MapSet.member?(@hidden_public_names, name)
-    end)
-  end
-
-  defp configured_public_themes do
+  defp configured_public_themes(themes) do
     config = Settings.current_instance_config()
 
     from_public_list =
@@ -206,17 +210,19 @@ defmodule EirinchanWeb.ThemeRegistry do
       end
 
     case from_public_list do
-      [] -> configured_stylesheet_themes(config)
+      [] -> configured_stylesheet_themes(config, themes)
       names -> names
     end
   end
 
-  defp configured_stylesheet_themes(config) do
+  defp configured_stylesheet_themes(config, themes) do
     case Map.get(config, :stylesheets) || Map.get(config, "stylesheets") do
       stylesheets when is_map(stylesheets) ->
+        entries = theme_entries(themes)
+
         stylesheets
         |> Enum.map(fn {label, stylesheet} ->
-          theme_name_for_configured_stylesheet(to_string(label), to_string(stylesheet))
+          theme_name_for_configured_stylesheet(entries, to_string(label), to_string(stylesheet))
         end)
         |> Enum.reject(&is_nil/1)
 
@@ -225,11 +231,8 @@ defmodule EirinchanWeb.ThemeRegistry do
     end
   end
 
-  defp detected_public_theme_names do
-    names =
-      themes()
-      |> Map.keys()
-      |> Enum.reject(&MapSet.member?(@hidden_public_names, &1))
+  defp detected_public_theme_names(themes) do
+    names = Map.keys(themes)
 
     preferred = Enum.filter(@preferred_public_order, &(&1 in names))
     remainder = names -- preferred
@@ -237,7 +240,7 @@ defmodule EirinchanWeb.ThemeRegistry do
     preferred ++ Enum.sort(remainder)
   end
 
-  defp theme_name_for_configured_stylesheet(label, stylesheet) do
+  defp theme_name_for_configured_stylesheet(entries, label, stylesheet) do
     stylesheet_path =
       case stylesheet do
         value ->
@@ -248,20 +251,13 @@ defmodule EirinchanWeb.ThemeRegistry do
           end
       end
 
-    all()
+    entries
     |> Enum.find(fn theme ->
       theme.label == label or theme.stylesheet == stylesheet_path
     end)
     |> case do
       nil -> nil
       theme -> theme.name
-    end
-  end
-
-  defp public_theme_entry(name) do
-    case fetch(name) do
-      nil -> nil
-      theme -> Map.put(theme, :name, name)
     end
   end
 
