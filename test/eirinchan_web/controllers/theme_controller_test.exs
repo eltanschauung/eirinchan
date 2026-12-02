@@ -38,6 +38,30 @@ defmodule EirinchanWeb.ThemeControllerTest do
     assert conn.resp_cookies["theme"].same_site == "Lax"
   end
 
+  test "requests pick up installed theme changes in the configured stylesheet list", %{conn: conn} do
+    alias Eirinchan.Settings
+
+    :ok = Settings.persist_instance_config(%{stylesheets: %{"Custom Theme" => "custom.css"}})
+
+    theme = %{name: "custom", label: "Custom Theme", stylesheet: "/stylesheets/custom.css"}
+    assert {:ok, _theme} = Settings.upsert_theme(theme)
+
+    conn = put_req_cookie(conn, "theme", "Custom Theme")
+    before_update = get(conn, "/")
+    assert before_update.status == 200
+    assert before_update.assigns.theme_name == "custom"
+    assert before_update.assigns.theme_stylesheet == theme.stylesheet
+    assert Enum.find(before_update.assigns.theme_options, &(&1.name == "custom")) == theme
+
+    updated_theme = %{theme | stylesheet: "/stylesheets/custom-v2.css"}
+    assert {:ok, _theme} = Settings.upsert_theme(updated_theme)
+
+    after_update = get(conn, "/")
+    assert after_update.status == 200
+    assert after_update.assigns.theme_stylesheet == updated_theme.stylesheet
+    assert Enum.find(after_update.assigns.theme_options, &(&1.name == "custom")) == updated_theme
+  end
+
   test "theme update uses the configured preference cookie lifetime", %{conn: conn} do
     :ok = Eirinchan.Settings.persist_instance_config(%{preference_cookie_max_age_seconds: 12_345})
 
