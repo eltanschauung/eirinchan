@@ -390,7 +390,7 @@ defmodule EirinchanWeb.PageControllerTest do
     assert page =~ ~s(id="stylesheet" href="/stylesheets/tomorrow.css)
     assert page =~ ~s(data-stylesheet="tomorrow.css")
     assert page =~ ~s(data-auto-theme-dark-name="tomorrow")
-    assert page =~ ~s(src="/js/theme-bootstrap.js)
+    assert page =~ ~s(src="/js/theme-preference.js)
   end
 
   test "GET / revalidates the complete session-bound document", %{conn: conn} do
@@ -1008,7 +1008,29 @@ defmodule EirinchanWeb.PageControllerTest do
       assert light_page =~ ~s(id="stylesheet" href="/stylesheets/yotsuba.css)
       assert light_page =~ ~s(data-auto-theme-light-name="yotsuba")
       assert light_page =~ ~s(data-auto-theme-dark-name="tomorrow")
-      assert light_page =~ ~s(src="/js/theme-bootstrap.js)
+      assert light_page =~ ~s(src="/js/theme-preference.js)
+
+      {:ok, light_document} = Floki.parse_document(light_page)
+
+      assert Floki.attribute(light_document, "meta[name=color-scheme]", "content") == [
+               "light dark"
+             ]
+
+      assert Floki.attribute(light_document, "link#stylesheet", "media") == [
+               "(prefers-color-scheme: light)"
+             ]
+
+      assert Floki.attribute(light_document, "link[data-auto-theme-alternate]", "media") == [
+               "(prefers-color-scheme: dark)"
+             ]
+
+      assert [dark_href] =
+               Floki.attribute(light_document, "link[data-auto-theme-alternate]", "href")
+
+      assert String.starts_with?(dark_href, "/stylesheets/tomorrow.css")
+      {color_scheme_offset, _} = :binary.match(light_page, ~s(name="color-scheme"))
+      {stylesheet_offset, _} = :binary.match(light_page, ~s(rel="stylesheet"))
+      assert color_scheme_offset < stylesheet_offset
 
       dark_page =
         conn
@@ -1021,6 +1043,28 @@ defmodule EirinchanWeb.PageControllerTest do
       assert dark_page =~ ~s(data-stylesheet="tomorrow.css")
       assert dark_page =~ ~s(data-auto-theme-light-name="yotsuba")
       assert dark_page =~ ~s(data-auto-theme-dark-name="tomorrow")
+
+      {:ok, dark_document} = Floki.parse_document(dark_page)
+
+      assert Floki.attribute(dark_document, "link#stylesheet", "media") == [
+               "(prefers-color-scheme: dark)"
+             ]
+
+      assert Floki.attribute(dark_document, "link[data-auto-theme-alternate]", "media") == [
+               "(prefers-color-scheme: light)"
+             ]
+
+      fixed_page =
+        conn
+        |> recycle()
+        |> put_req_cookie("theme", "tomorrow")
+        |> get(path)
+        |> html_response(200)
+
+      {:ok, fixed_document} = Floki.parse_document(fixed_page)
+      assert Floki.attribute(fixed_document, "meta[name=color-scheme]", "content") == ["dark"]
+      assert Floki.attribute(fixed_document, "link#stylesheet", "media") == []
+      assert Floki.find(fixed_document, "link[data-auto-theme-alternate]") == []
     end
   end
 
