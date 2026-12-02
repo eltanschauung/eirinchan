@@ -1012,9 +1012,13 @@ defmodule EirinchanWeb.PageControllerTest do
 
       {:ok, light_document} = Floki.parse_document(light_page)
 
-      assert Floki.attribute(light_document, "meta[name=color-scheme]", "content") == [
-               "light dark"
+      assert Floki.find(light_document, "meta[name=color-scheme]") == []
+      assert Floki.attribute(light_document, "style#loading-background", "media") == [
+               "(prefers-color-scheme: dark)"
              ]
+
+      assert Floki.text(Floki.find(light_document, "style#loading-background"), js: true)
+             |> String.contains?("background-color: #1d1f21")
 
       assert Floki.attribute(light_document, "link#stylesheet", "media") == [
                "(prefers-color-scheme: light)"
@@ -1028,9 +1032,9 @@ defmodule EirinchanWeb.PageControllerTest do
                Floki.attribute(light_document, "link[data-auto-theme-alternate]", "href")
 
       assert String.starts_with?(dark_href, "/stylesheets/tomorrow.css")
-      {color_scheme_offset, _} = :binary.match(light_page, ~s(name="color-scheme"))
+      {background_offset, _} = :binary.match(light_page, ~s(id="loading-background"))
       {stylesheet_offset, _} = :binary.match(light_page, ~s(rel="stylesheet"))
-      assert color_scheme_offset < stylesheet_offset
+      assert background_offset < stylesheet_offset
 
       dark_page =
         conn
@@ -1062,7 +1066,8 @@ defmodule EirinchanWeb.PageControllerTest do
         |> html_response(200)
 
       {:ok, fixed_document} = Floki.parse_document(fixed_page)
-      assert Floki.attribute(fixed_document, "meta[name=color-scheme]", "content") == ["dark"]
+      assert Floki.find(fixed_document, "meta[name=color-scheme]") == []
+      assert Floki.attribute(fixed_document, "style#loading-background", "media") == ["all"]
       assert Floki.attribute(fixed_document, "link#stylesheet", "media") == []
       assert Floki.find(fixed_document, "link[data-auto-theme-alternate]") == []
     end
