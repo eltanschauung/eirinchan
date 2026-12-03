@@ -141,40 +141,6 @@
     });
   }
 
-  function insertQuote(textarea, postId) {
-    if (!textarea || !postId) return;
-
-    var prefix = textarea.value && !textarea.value.endsWith("\n") ? "\n" : "";
-    var quote = prefix + ">>" + postId + "\n";
-    var start = textarea.selectionStart == null ? textarea.value.length : textarea.selectionStart;
-    var finish = textarea.selectionEnd == null ? textarea.value.length : textarea.selectionEnd;
-
-    textarea.value = textarea.value.slice(0, start) + quote + textarea.value.slice(finish);
-    textarea.selectionStart = start + quote.length;
-    textarea.selectionEnd = textarea.selectionStart;
-    textarea.focus();
-    textarea.dispatchEvent(new Event("input", {bubbles: true}));
-  }
-
-  function targetTextarea(link) {
-    var quickReplyThread = link.dataset.quickReplyThread;
-
-    if (quickReplyThread) {
-      var quickForm = document.querySelector('[data-quick-reply-form="' + quickReplyThread + '"]');
-      if (quickForm) {
-        var panel = quickForm.closest("[data-quick-reply-panel]");
-        if (panel) panel.hidden = false;
-        return quickForm.querySelector("[data-post-body]");
-      }
-    }
-
-    var threadForm = document.querySelector("[data-thread-reply-form]");
-    if (threadForm) return threadForm.querySelector("[data-post-body]");
-
-    var newThreadForm = document.querySelector("#new-thread-form");
-    return newThreadForm ? newThreadForm.querySelector("[data-post-body]") : null;
-  }
-
   function clearPostedDraft() {
     var cookieName = window.post_success_cookie_name || "eirinchan_posted";
 
@@ -331,27 +297,10 @@
   clearPostedDraft();
   bindThreadPostControls(document.querySelector("#thread-post-controls"));
 
-  document.addEventListener("click", function (event) {
-    var link = event.target.closest("[data-quote-to]");
-    if (!link || (link.dataset.citeMode || "inline") === "navigate") return;
-    var textarea = targetTextarea(link);
-    if (!textarea) return;
-    event.preventDefault();
-    insertQuote(textarea, link.dataset.quoteTo);
-  });
-
   window.dopost = window.dopost || function () { return true; };
   window.doPost = window.doPost || window.dopost;
   window.ready = window.ready || function () {};
   window.rememberStuff = window.rememberStuff || function () {};
   window.init_file_selector = window.init_file_selector || function () {};
   window.highlightReply = window.highlightReply || highlight;
-  window.citeReply =
-    window.citeReply ||
-    function (postId) {
-      var textarea = targetTextarea({dataset: {quoteTo: String(postId)}});
-      if (!textarea) return false;
-      insertQuote(textarea, String(postId));
-      return false;
-    };
 })(window, document);
