@@ -7,6 +7,7 @@ import {JSDOM} from "jsdom";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const jquery = await readFile(path.join(root, "priv/static/js/jquery.min.js"), "utf8");
+const liveContent = await readFile(path.join(root, "assets/js/live-content.js"), "utf8");
 const expansion = await readFile(path.join(root, "assets/js/expand.js"), "utf8");
 const updater = await readFile(path.join(root, "assets/js/auto-reload.js"), "utf8");
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -41,6 +42,7 @@ async function setup(t, {withUpdater = false, content = thread(), configure} = {
   t.after(() => dom.window.close());
   const w = dom.window;
   w.eval(jquery);
+  w.eval(liveContent);
   w._ = value => value;
   const requests = [];
   w.jQuery.ajax = options => {
@@ -255,6 +257,27 @@ test("a 304 revalidation retains expanded content and unchanged node identity", 
   h.loads()[1].resolve("", {status: 304});
   assert.equal(h.w.document.getElementById("reply_101"), retained);
   assert.equal(h.w.EirinchanThreadExpansion.isLoading(), false);
+});
+
+test("expansion revalidation never commits over a player opened during the fetch", async t => {
+  const h = await setup(t);
+  h.click("expand"); h.loads()[0].resolve(snapshot());
+  h.apply(board(thread({version: "changed"})));
+  const reply = h.w.document.getElementById("reply_102");
+  const player = reply.appendChild(h.w.document.createElement("iframe"));
+  const playerWindow = player.contentWindow;
+
+  h.loads()[1].resolve(snapshot([101, [102, "edited", "Stale response"], 103]));
+  assert.equal(h.w.document.getElementById("reply_102"), reply);
+  assert.equal(player.contentWindow, playerWindow);
+  assert.equal(h.w.EirinchanThreadExpansion.isLoading(), false);
+  assert.equal(h.loads().length, 2);
+
+  player.remove();
+  await eventually(() => h.loads().length === 3);
+  assert.equal(h.loads()[2].options.headers["If-None-Match"], '"replies-v1"');
+  h.loads()[2].resolve(snapshot([101, [102, "latest", "Latest reply"], 103]));
+  assert.equal(h.w.document.getElementById("reply_102").textContent, "Latest reply");
 });
 
 test("board/thread identity separates identical public IDs on overboard views", async t => {
