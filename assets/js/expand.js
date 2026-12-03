@@ -1,6 +1,7 @@
 (function (window, document, $) {
   "use strict";
-  if (!$ || typeof window.URL !== "function" || typeof window.DOMParser !== "function") return;
+  var liveContent = window.EirinchanLiveContent;
+  if (!$ || !liveContent || typeof window.URL !== "function" || typeof window.DOMParser !== "function") return;
 
   // Expansion is a view owned by a board/thread identity, not by an AJAX
   // callback's captured element. The index owns its canonical preview; this
@@ -48,11 +49,7 @@
     return thread.querySelector("#thread-refresh-target") || thread;
   }
 
-  function replies(container) {
-    return Array.from(container.children).filter(function (node) {
-      return node.matches("div.post.reply[id]");
-    });
-  }
+  var replies = liveContent.replies;
 
   function preview(thread) {
     return replies(replyContainer(thread)).map(function (node) { return node.cloneNode(true); });
@@ -62,45 +59,23 @@
     return thread.getAttribute("data-preview-version") || "";
   }
 
-  function reusable(current, incoming) {
-    var stamp = incoming.getAttribute("data-fragment-version");
-    return current && stamp && stamp === current.getAttribute("data-fragment-version");
-  }
-
   function mergePreview(full, incoming) {
     var byId = new Map(incoming.map(function (node) { return [node.id, node]; }));
     var known = new Set(full.map(function (node) { return node.id; }));
     var result = full.map(function (node) {
       var fresh = byId.get(node.id);
-      return fresh && !reusable(node, fresh) ? fresh : node;
+      return fresh && !liveContent.sameReplyVersion(node, fresh) ? fresh : node;
     });
     incoming.forEach(function (node) { if (!known.has(node.id)) result.push(node); });
     return result;
   }
 
   function renderReplies(thread, nodes, state) {
-    var container = replyContainer(thread);
-    var old = replies(container);
-    var anchor = document.createComment("expanded thread replies");
-    var tail = Array.from(container.children).reverse().find(function (node) {
-      return node.matches("br.clear");
-    });
-    container.insertBefore(anchor, old[0] || tail || null);
-    old.forEach(function (node) {
-      var separator = node.nextElementSibling;
-      node.remove();
-      if (separator && separator.nodeType === 1 && separator.tagName === "BR") separator.remove();
-    });
-    var fragment = document.createDocumentFragment();
     var previewIds = new Set(state.preview.map(function (node) { return node.id; }));
     nodes.forEach(function (node) {
       node.classList.toggle("expanded", state.expanded && !previewIds.has(node.id));
-      fragment.appendChild(node);
-      var separator = document.createElement("br");
-      separator.className = "clear";
-      fragment.appendChild(separator);
     });
-    anchor.replaceWith(fragment);
+    liveContent.reconcileReplies(replyContainer(thread), nodes);
   }
 
   function control(thread, state) {
@@ -120,6 +95,9 @@
     }
     span.replaceChildren();
     if (state.request) span.appendChild(document.createTextNode(text("Loading replies...") + " "));
+    else if (state.retryTimer !== null && !state.loaded) {
+      span.appendChild(document.createTextNode(text("Waiting for open media.") + " "));
+    }
     if (state.error) {
       span.appendChild(document.createTextNode(text("Could not load expanded replies.") + " "));
       span.appendChild(action("retry", "Retry"));
@@ -154,6 +132,27 @@
     return !!document.querySelector("input.delete:checked");
   }
 
+  function cancelRetry(state) {
+    if (state.retryTimer !== null) window.clearTimeout(state.retryTimer);
+    state.retryTimer = null;
+  }
+
+  function deferForMedia(state, thread) {
+    var container = replyContainer(thread);
+    var active = container === thread ? replies(container).some(liveContent.hasActiveMedia) :
+      liveContent.hasActiveMedia(container);
+    if (!active) return false;
+
+    state.needsRefresh = true;
+    if (state.retryTimer === null) {
+      state.retryTimer = window.setTimeout(function () {
+        state.retryTimer = null;
+        load(state);
+      }, 1000);
+    }
+    return true;
+  }
+
   function valid(state, request) {
     return states.get(state.info.key) === state && state.expanded && state.request === request;
   }
@@ -183,8 +182,15 @@
   }
 
   function load(state) {
-    if (state.request || !state.expanded || !currentThread(state)) return;
-    if (selectionActive()) { control(currentThread(state), state); return; }
+    if (state.request || !state.expanded) return;
+    var thread = currentThread(state);
+    if (!thread) return;
+    if (selectionActive()) { control(thread, state); return; }
+    if (deferForMedia(state, thread)) {
+      if (!thread.hasAttribute("data-thread-expanded")) control(thread, state);
+      return;
+    }
+    cancelRetry(state);
     var url = new window.URL(state.info.url.href);
     url.searchParams.set("fragment", "1");
     var requestVersion = state.version;
@@ -196,7 +202,7 @@
     });
     state.request = request;
     state.error = false;
-    control(currentThread(state), state);
+    control(thread, state);
     request.done(function (markup, status, xhr) {
       if (!valid(state, request)) return;
       var thread = currentThread(state);
@@ -215,13 +221,19 @@
       if ((xhr && xhr.status === 304) || status === "notmodified") {
         if (!state.loaded) { fail(state, request); return; }
       } else {
+        if (deferForMedia(state, thread)) {
+          state.request = null;
+          control(thread, state);
+          return;
+        }
         var incoming = snapshot(markup || "", state);
         if (!incoming) { fail(state, request); return; }
         var current = new Map(replies(replyContainer(thread)).map(function (node) { return [node.id, node]; }));
         var changed = [];
         var added = [];
         var next = incoming.map(function (node) {
-          if (reusable(current.get(node.id), node)) return current.get(node.id);
+          var existing = current.get(node.id);
+          if (liveContent.sameReplyVersion(existing, node)) return existing;
           changed.push(node);
           if (!current.has(node.id)) added.push(node);
           return node;
@@ -253,6 +265,7 @@
 
   function forget(state) {
     states.delete(state.info.key);
+    cancelRetry(state);
     var request = state.request;
     state.request = null;
     state.expanded = false;
@@ -268,6 +281,7 @@
       return;
     }
     state = {info: info, expanded: true, loaded: false, request: null, error: false,
+      retryTimer: null,
       etag: null, preview: preview(thread), previewCount: replies(replyContainer(thread)).length,
       version: version(thread), needsRefresh: true};
     states.set(info.key, state);
@@ -282,7 +296,8 @@
     forget(state);
     var current = new Map(replies(replyContainer(thread)).map(function (node) { return [node.id, node]; }));
     renderReplies(thread, state.preview.map(function (node) {
-      return reusable(current.get(node.id), node) ? current.get(node.id) : node;
+      var existing = current.get(node.id);
+      return liveContent.sameReplyVersion(existing, node) ? existing : node;
     }), state);
     thread.removeAttribute("data-thread-expanded");
     thread.querySelectorAll("[data-thread-expansion-control]").forEach(function (span) { span.remove(); });
@@ -358,6 +373,7 @@
   $(document).on("change.eirinchanThreadExpansion", "input.delete", function () {
     states.forEach(function (state) {
       if (selectionActive()) {
+        cancelRetry(state);
         var request = state.request;
         state.request = null;
         if (request) {
@@ -371,6 +387,7 @@
   });
   $(window).on("pagehide.eirinchanThreadExpansion", function () {
     states.forEach(function (state) {
+      cancelRetry(state);
       var request = state.request;
       state.request = null;
       state.needsRefresh = true;

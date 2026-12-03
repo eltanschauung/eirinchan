@@ -160,6 +160,7 @@
 
           this.parentNode.removeAttribute("style");
           $(this).data("expanded", "true");
+          this.dataset.liveMediaActive = "true";
 
           if (thumbnail.tagName === "CANVAS") {
             canvas = thumbnail;
@@ -200,6 +201,7 @@
           }
 
           $(this).removeData("expanded");
+          delete this.dataset.liveMediaActive;
           delete thumbnail.style.filter;
 
           if (shouldScroll) {
