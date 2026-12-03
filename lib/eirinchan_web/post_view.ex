@@ -730,7 +730,7 @@ defmodule EirinchanWeb.PostView do
   def body_segments(post, board, thread, config, opts \\ []) do
     opts =
       Keyword.put_new_lazy(opts, :local_quote_hrefs, fn ->
-        local_quote_hrefs(post, board, thread, config)
+        local_quote_hrefs(post, board, thread, config, Keyword.get(opts, :prefer_last_posts?, true))
       end)
 
     post
@@ -1284,10 +1284,10 @@ defmodule EirinchanWeb.PostView do
     end
   end
 
-  defp local_quote_hrefs(%{body: body}, board, thread, config),
-    do: local_quote_hrefs(body, board, thread, config)
+  defp local_quote_hrefs(%{body: body}, board, thread, config, prefer_last_posts?),
+    do: local_quote_hrefs(body, board, thread, config, prefer_last_posts?)
 
-  defp local_quote_hrefs(body, %Boards.BoardRecord{} = board, thread, config)
+  defp local_quote_hrefs(body, %Boards.BoardRecord{} = board, thread, config, prefer_last_posts?)
        when is_binary(body) do
     ids = extract_local_quote_ids(body)
 
@@ -1297,7 +1297,10 @@ defmodule EirinchanWeb.PostView do
 
       is_integer(board.id) ->
         quoted_posts = Posts.public_posts_map(board, ids)
-        tail_reply_ids = local_quote_tail_reply_ids(board, Map.values(quoted_posts), config)
+        tail_reply_ids =
+          if prefer_last_posts?,
+            do: local_quote_tail_reply_ids(board, Map.values(quoted_posts), config),
+            else: %{}
 
         quoted_posts
         |> Enum.into(%{}, fn {public_id, post} ->
@@ -1318,7 +1321,7 @@ defmodule EirinchanWeb.PostView do
     end
   end
 
-  defp local_quote_hrefs(_body, _board, _thread, _config), do: %{}
+  defp local_quote_hrefs(_body, _board, _thread, _config, _prefer_last_posts?), do: %{}
 
   defp extract_local_quote_ids(body) when is_binary(body) do
     @raw_local_quote_regex

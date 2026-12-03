@@ -34,7 +34,8 @@ defmodule EirinchanWeb.Plugs.PublicDocumentCache do
   end
 
   defp cacheable_document?(conn) do
-    conn.method == "GET" and
+    !conn.private[:skip_public_document_cache] and
+      conn.method == "GET" and
       conn.status == 200 and
       cacheable_content_type?(conn) and
       not excluded_path?(conn.request_path)
