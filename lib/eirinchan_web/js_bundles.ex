@@ -1,6 +1,18 @@
 defmodule EirinchanWeb.JsBundles do
   @moduledoc false
 
+  @manifest Path.expand("../../priv/static/js/bundle-manifest.json", __DIR__)
+  @external_resource @manifest
+  @asset_digests @manifest
+                 |> File.read!()
+                 |> Jason.decode!()
+                 |> Map.take(["bundles", "maintained"])
+                 |> Map.values()
+                 |> List.flatten()
+                 |> Map.new(fn %{"public_path" => path, "sha256" => digest} ->
+                   {path, binary_part(digest, 0, 16)}
+                 end)
+
   @bundle_order [:core, :default, :thread, :index, :catalog, :ukko, :search]
 
   @bundle_sources %{
@@ -148,6 +160,8 @@ defmodule EirinchanWeb.JsBundles do
     |> bundle_keys_for()
     |> Enum.map(&bundle_url/1)
   end
+
+  def asset_digest(path), do: Map.get(@asset_digests, path)
 
   def bundle_url(bundle_key), do: "/js/bundle-public-#{bundle_key}.js"
   def sources_for(bundle_key), do: Map.fetch!(@bundle_sources, bundle_key)

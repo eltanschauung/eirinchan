@@ -27,10 +27,10 @@
     {
       "label": "bundle:default",
       "output": "priv/static/js/bundle-public-default.js",
-      "output_bytes": 18483,
+      "output_bytes": 17209,
       "public_path": "/js/bundle-public-default.js",
-      "sha256": "d037424a5eec3ea28cb20f68dfdd2ef4c135b361d45d0023db9c673ac83bb088",
-      "source_bytes": 35976,
+      "sha256": "d9db2d4569c267ddb3ce3fa41da53af80716656b71644b629887520fb02b21af",
+      "source_bytes": 33179,
       "sources": [
         "assets/js/inline-expanding.js",
         "assets/js/expand.js",
@@ -41,10 +41,10 @@
     {
       "label": "bundle:thread",
       "output": "priv/static/js/bundle-public-thread.js",
-      "output_bytes": 315872,
+      "output_bytes": 314598,
       "public_path": "/js/bundle-public-thread.js",
-      "sha256": "5f50ee15bf881ae359bfc2853bba69ee140080d43e9fd23b6f6c55bc75ef2c75",
-      "source_bytes": 356470,
+      "sha256": "4eba96d056a31d3ced2b2ac791da0dd23463f6179ae4c240ac1a8a806a1baa0e",
+      "source_bytes": 353673,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/thread-stats.js",
@@ -69,10 +69,10 @@
     {
       "label": "bundle:index",
       "output": "priv/static/js/bundle-public-index.js",
-      "output_bytes": 318591,
+      "output_bytes": 317317,
       "public_path": "/js/bundle-public-index.js",
-      "sha256": "f0c3fffc1aa01e3ba6e8c723cd6c6261196aebca14c3a40c09226ae7fd385f5c",
-      "source_bytes": 362651,
+      "sha256": "1efab161b826196a760e8e48a38536378a986d72fe1091dd1df26e3c8a14846a",
+      "source_bytes": 359854,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/strftime.min.js",
@@ -366,10 +366,10 @@
     {
       "label": "maintained:js/post-hover.js",
       "output": "priv/static/js/post-hover.js",
-      "output_bytes": 4833,
+      "output_bytes": 3559,
       "public_path": "/js/post-hover.js",
-      "sha256": "e392811ceaf271a6b2960e29624d958afbc366ee3ffd6bfd9bc75f6561f827ae",
-      "source_bytes": 10799,
+      "sha256": "6d999ed7e4b97bb3ebe554e8e7c5dcc3902a63e95725e392ed03b40fcbeda4a6",
+      "source_bytes": 8002,
       "sources": [
         "assets/js/post-hover.js"
       ]
