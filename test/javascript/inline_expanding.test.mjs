@@ -65,6 +65,7 @@ test("server concurrency queues full image downloads without adding an option", 
   assert.ok(window.document.querySelector("#image-1 .full-image").hasAttribute("src"));
   assert.ok(window.document.querySelector("#image-2 .full-image").hasAttribute("src"));
   assert.equal(window.document.querySelector("#image-3 .full-image").hasAttribute("src"), false);
+  assert.equal(window.document.getElementById("image-3").dataset.liveMediaActive, "true");
   assert.equal(window.document.getElementById("inline-expand-max"), null);
 
   window.document
@@ -73,6 +74,8 @@ test("server concurrency queues full image downloads without adding an option", 
   await new Promise((resolve) => window.setTimeout(resolve, 0));
 
   assert.ok(window.document.querySelector("#image-3 .full-image").hasAttribute("src"));
+  click(window, "image-3");
+  assert.equal(window.document.getElementById("image-3").hasAttribute("data-live-media-active"), false);
 });
 
 test("zero disables the concurrency cap", async () => {
