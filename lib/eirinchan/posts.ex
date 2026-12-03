@@ -524,23 +524,27 @@ defmodule Eirinchan.Posts do
         %{}
 
       true ->
-        from(post in Post,
-          where: post.board_id == ^board.id and post.thread_id in ^normalized_thread_ids,
-          windows: [
-            thread_window: [
-              partition_by: post.thread_id,
-              order_by: [desc: post.inserted_at, desc: post.id]
-            ]
-          ],
-          select: {post.thread_id, post.public_id, over(row_number(), :thread_window)}
+        tail =
+          from post in Post,
+            where:
+              post.board_id == ^board.id and post.thread_id == parent_as(:target_thread).thread_id,
+            order_by: [desc: post.inserted_at, desc: post.id],
+            limit: ^count,
+            select: %{thread_id: post.thread_id, public_id: post.public_id}
+
+        from(
+          thread in fragment(
+            "SELECT unnest(?) AS thread_id",
+            type(^normalized_thread_ids, {:array, :id})
+          ),
+          as: :target_thread,
+          inner_lateral_join: reply in subquery(tail),
+          on: true,
+          select: {reply.thread_id, reply.public_id}
         )
         |> repo.all()
-        |> Enum.reduce(%{}, fn
-          {thread_id, public_id, rank}, acc when rank <= count ->
-            Map.update(acc, thread_id, MapSet.new([public_id]), &MapSet.put(&1, public_id))
-
-          _, acc ->
-            acc
+        |> Enum.reduce(%{}, fn {thread_id, public_id}, acc ->
+          Map.update(acc, thread_id, MapSet.new([public_id]), &MapSet.put(&1, public_id))
         end)
     end
   end

@@ -630,6 +630,27 @@ defmodule Eirinchan.PostsTest do
     assert File.exists?(Eirinchan.Uploads.filesystem_path(thread.thumb_path))
   end
 
+  test "tail reply lookups limit each requested thread and break timestamp ties by ID" do
+    board = Eirinchan.BoardsFixtures.board_fixture()
+    first = Eirinchan.PostsFixtures.thread_fixture(board, %{body: "First thread"})
+    second = Eirinchan.PostsFixtures.thread_fixture(board, %{body: "Second thread"})
+    empty = Eirinchan.PostsFixtures.thread_fixture(board, %{body: "No replies"})
+
+    older = Eirinchan.PostsFixtures.reply_fixture(board, first, %{body: "Older"})
+    newer = Eirinchan.PostsFixtures.reply_fixture(board, first, %{body: "Newer"})
+    second_reply = Eirinchan.PostsFixtures.reply_fixture(board, second, %{body: "Second thread"})
+    tied_at = ~U[2026-01-01 00:00:00Z]
+
+    from(post in Post, where: post.id in ^[older.id, newer.id])
+    |> Repo.update_all(set: [inserted_at: tied_at])
+
+    assert Posts.tail_reply_public_ids_map(board, [first.id, second.id, first.id, empty.id], 1) ==
+             %{
+               first.id => MapSet.new([PublicIds.public_id(newer)]),
+               second.id => MapSet.new([PublicIds.public_id(second_reply)])
+             }
+  end
+
   test "list_catalog_page sorts full catalog before pagination when sorting by replies" do
     board =
       board_fixture(%{
