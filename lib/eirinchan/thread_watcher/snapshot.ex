@@ -9,6 +9,7 @@ defmodule Eirinchan.ThreadWatcher.Snapshot do
   alias Eirinchan.Posts.Cite
   alias Eirinchan.Posts.Post
   alias Eirinchan.Repo
+  alias Eirinchan.ThreadWatcher.SeenMention
   alias Eirinchan.ThreadWatcher.Watch
 
   @empty_metrics %{watcher_count: 0, watcher_unread_count: 0, watcher_you_count: 0}
@@ -99,7 +100,9 @@ defmodule Eirinchan.ThreadWatcher.Snapshot do
       on: cite.post_id == post.id,
       join: ownership in Ownership,
       on: ownership.post_id == cite.target_post_id and ownership.browser_ref == ^browser_ref,
-      where: watch.browser_ref == ^browser_ref,
+      left_join: seen in SeenMention,
+      on: seen.watch_id == watch.id and seen.post_id == post.id,
+      where: watch.browser_ref == ^browser_ref and watch.activated and is_nil(seen.post_id),
       group_by: watch.id,
       select: {watch.id, count(post.id, :distinct), max(post.public_id)}
     )

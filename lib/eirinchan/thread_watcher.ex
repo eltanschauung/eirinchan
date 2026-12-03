@@ -3,9 +3,12 @@ defmodule Eirinchan.ThreadWatcher do
 
   alias Eirinchan.BrowserIdentity
   alias Eirinchan.Boards.BoardRecord
+  alias Eirinchan.PostOwnership.Ownership
+  alias Eirinchan.Posts.Cite
   alias Eirinchan.Posts.Post
   alias Eirinchan.Repo
   alias Eirinchan.Runtime.Config
+  alias Eirinchan.ThreadWatcher.SeenMention
   alias Eirinchan.ThreadWatcher.Snapshot
   alias Eirinchan.ThreadWatcher.Watch
 
@@ -314,6 +317,32 @@ defmodule Eirinchan.ThreadWatcher do
     end)
   end
 
+  def acknowledge_mentions(browser_identity, board_uri, public_ids)
+      when is_binary(browser_identity) and is_binary(board_uri) and is_list(public_ids) do
+    browser_ref = BrowserIdentity.reference(browser_identity)
+
+    with_browser_lock(browser_ref, fn ->
+      eligible_mentions =
+        from(post in Post,
+          join: board in BoardRecord,
+          on: board.id == post.board_id and board.uri == ^board_uri,
+          join: watch in Watch,
+          on: watch.thread_id == post.thread_id and watch.browser_ref == ^browser_ref,
+          join: cite in Cite,
+          on: cite.post_id == post.id,
+          join: ownership in Ownership,
+          on: ownership.post_id == cite.target_post_id and ownership.browser_ref == ^browser_ref,
+          where: post.public_id in ^public_ids and watch.activated,
+          where: post.id > fragment("COALESCE(?, ?)", watch.last_seen_post_id, watch.thread_id),
+          distinct: true,
+          select: %{watch_id: watch.id, post_id: post.id}
+        )
+
+      {count, _} = Repo.insert_all(SeenMention, eligible_mentions, on_conflict: :nothing)
+      count
+    end)
+  end
+
   def mark_seen(browser_identity, board_uri, thread_id, last_seen_post_id)
       when is_binary(browser_identity) and is_binary(board_uri) and is_integer(thread_id) and
              is_integer(last_seen_post_id) do
@@ -349,8 +378,18 @@ defmodule Eirinchan.ThreadWatcher do
       |> Repo.update_all([])
 
     case count do
-      0 -> Repo.one(from(watch in valid_watch_query, select: watch))
-      _ -> Repo.get_by!(Watch, browser_ref: browser_ref, thread_id: thread_id)
+      0 ->
+        Repo.one(from(watch in valid_watch_query, select: watch))
+
+      _ ->
+        watch = Repo.get_by!(Watch, browser_ref: browser_ref, thread_id: thread_id)
+
+        Repo.delete_all(
+          from mention in SeenMention,
+            where: mention.watch_id == ^watch.id and mention.post_id <= ^last_seen_post_id
+        )
+
+        watch
     end
   end
 end
