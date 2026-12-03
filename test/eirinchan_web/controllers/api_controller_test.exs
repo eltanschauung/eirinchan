@@ -34,6 +34,16 @@ defmodule EirinchanWeb.ApiControllerTest do
     |> response(404)
   end
 
+  test "thread-list JSON keeps page zero on empty boards", %{conn: conn} do
+    :ok = Eirinchan.Themes.enable_page_theme("catalog")
+    board = board_fixture()
+
+    assert conn
+           |> put_req_header("accept", "application/json")
+           |> get("/api/#{board.uri}/threads.json")
+           |> json_response(200) == [%{"page" => 0, "threads" => []}]
+  end
+
   test "board api endpoints expose page, catalog, threads, and thread json", %{conn: conn} do
     :ok = Eirinchan.Themes.enable_page_theme("catalog")
     board = board_fixture(%{config_overrides: %{threads_per_page: 1, threads_preview: 1}})
@@ -100,7 +110,15 @@ defmodule EirinchanWeb.ApiControllerTest do
 
     assert length(page_json["threads"]) == 1
     assert length(catalog_json) == 2
-    assert Enum.all?(threads_json, &Map.has_key?(&1, "threads"))
+
+    assert threads_json ==
+             Enum.map(catalog_json, fn %{"page" => page, "threads" => threads} ->
+               %{
+                 "page" => page,
+                 "threads" => Enum.map(threads, &Map.take(&1, ["no", "last_modified"]))
+               }
+             end)
+
     assert [op | replies] = thread_json["posts"]
     assert op["resto"] == 0
     assert op["filename"] == "thread"

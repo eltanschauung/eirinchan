@@ -37,8 +37,8 @@ defmodule EirinchanWeb.ApiController do
   def threads(conn, _params) do
     board = conn.assigns.current_board
     config = conn.assigns.current_board_config
-    {:ok, pages} = Posts.list_page_data(board, config: config)
-    json(conn, Api.catalog_json(pages, threads_page: true, config: config))
+    pages = Posts.list_thread_activity_pages(board, config: config)
+    json(conn, Api.catalog_json(pages, threads_page: true))
   end
 
   def thread(conn, %{"thread_id" => thread_id}) do

@@ -1,3 +1,7 @@
+<% local_quote_hrefs =
+  @page_data.threads
+  |> Enum.flat_map(fn summary -> [summary.thread | summary.replies] end)
+  |> PostView.local_quote_hrefs(@board, @config) %>
 <div id="board-refresh-target" data-fragment-md5={@fragment_md5}>
   <div id="board-threads">
     <%= for summary <- @page_data.threads do %>
@@ -106,6 +110,7 @@
             post={thread}
             board={@board}
             thread={thread}
+            local_quote_hrefs={local_quote_hrefs}
             config={@config}
             op?={true}
             hide_fileboard={true}
@@ -183,6 +188,7 @@
               post={reply}
               board={@board}
               thread={thread}
+              local_quote_hrefs={local_quote_hrefs}
               config={@config}
               own_post_ids={@own_post_ids}
               show_yous={@show_yous}

@@ -524,23 +524,27 @@ defmodule Eirinchan.Posts do
         %{}
 
       true ->
-        from(post in Post,
-          where: post.board_id == ^board.id and post.thread_id in ^normalized_thread_ids,
-          windows: [
-            thread_window: [
-              partition_by: post.thread_id,
-              order_by: [desc: post.inserted_at, desc: post.id]
-            ]
-          ],
-          select: {post.thread_id, post.public_id, over(row_number(), :thread_window)}
+        tail =
+          from post in Post,
+            where:
+              post.board_id == ^board.id and post.thread_id == parent_as(:target_thread).thread_id,
+            order_by: [desc: post.inserted_at, desc: post.id],
+            limit: ^count,
+            select: %{thread_id: post.thread_id, public_id: post.public_id}
+
+        from(
+          thread in fragment(
+            "SELECT unnest(?) AS thread_id",
+            type(^normalized_thread_ids, {:array, :id})
+          ),
+          as: :target_thread,
+          inner_lateral_join: reply in subquery(tail),
+          on: true,
+          select: {reply.thread_id, reply.public_id}
         )
         |> repo.all()
-        |> Enum.reduce(%{}, fn
-          {thread_id, public_id, rank}, acc when rank <= count ->
-            Map.update(acc, thread_id, MapSet.new([public_id]), &MapSet.put(&1, public_id))
-
-          _, acc ->
-            acc
+        |> Enum.reduce(%{}, fn {thread_id, public_id}, acc ->
+          Map.update(acc, thread_id, MapSet.new([public_id]), &MapSet.put(&1, public_id))
         end)
     end
   end
@@ -1127,25 +1131,66 @@ defmodule Eirinchan.Posts do
     )
   end
 
-  @spec list_page_data(BoardRecord.t(), keyword()) :: {:ok, [map()]} | {:error, :not_found}
+  @spec list_page_data(BoardRecord.t(), keyword()) :: {:ok, [map()]}
   def list_page_data(%BoardRecord{} = board, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
+    {threads_per_page, max_pages} = index_page_limits(config)
+    limit = threads_per_page * max_pages
 
-    with {:ok, first_page} <- list_threads_page(board, 1, config: config, repo: repo) do
-      remaining_pages =
-        if first_page.total_pages > 1 do
-          Enum.map(2..first_page.total_pages, fn page ->
-            {:ok, data} = list_threads_page(board, page, config: config, repo: repo)
-            data
-          end)
-        else
-          []
-        end
+    thread_pages =
+      from(thread in index_threads_query(board), limit: ^limit)
+      |> repo.all()
+      |> repo.preload(:extra_files)
+      |> build_thread_summaries(board, config, repo, include_replies: true)
+      |> chunk_index_threads(threads_per_page)
 
-      {:ok, [first_page | remaining_pages]}
-    end
+    total_pages = length(thread_pages)
+    pages = build_pages(board, total_pages, config)
+
+    {:ok,
+     thread_pages
+     |> Enum.with_index(1)
+     |> Enum.map(fn {summaries, page} ->
+       index_page_data(board, summaries, page, total_pages, pages)
+     end)}
   end
+
+  @spec list_thread_activity_pages(BoardRecord.t(), keyword()) :: [map()]
+  def list_thread_activity_pages(%BoardRecord{} = board, opts \\ []) do
+    repo = Keyword.get(opts, :repo, Repo)
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
+    {threads_per_page, max_pages} = index_page_limits(config)
+    limit = threads_per_page * max_pages
+
+    from(thread in index_threads_query(board),
+      limit: ^limit,
+      select: map(thread, [:id, :public_id, :cached_last_reply_at, :bump_at, :inserted_at])
+    )
+    |> repo.all()
+    |> chunk_index_threads(threads_per_page)
+    |> Enum.map(fn threads ->
+      %{
+        threads:
+          Enum.map(threads, fn thread ->
+            %{
+              thread: thread,
+              last_modified:
+                latest_activity_at(
+                  thread.cached_last_reply_at,
+                  thread.bump_at,
+                  thread.inserted_at
+                )
+            }
+          end)
+      }
+    end)
+  end
+
+  defp chunk_index_threads([], _threads_per_page), do: [[]]
+
+  defp chunk_index_threads(threads, threads_per_page),
+    do: Enum.chunk_every(threads, threads_per_page)
 
   @spec list_overboard_threads([BoardRecord.t()], keyword()) :: [
           %{board: BoardRecord.t(), config: map(), summary: map()}
@@ -1232,7 +1277,7 @@ defmodule Eirinchan.Posts do
             board = Map.fetch!(board_map, board_id)
             config = Map.fetch!(config_by_board, board_id)
 
-            build_thread_summaries(board, board_threads, config, repo, include_replies: true)
+            build_thread_summaries(board_threads, board, config, repo, include_replies: true)
             |> Enum.map(&{&1.thread.id, &1})
           end)
           |> Map.new()
@@ -1306,7 +1351,7 @@ defmodule Eirinchan.Posts do
         repo.all(thread_query)
         |> repo.preload(:extra_files)
 
-      summaries = build_thread_summaries(board, threads, config, repo, include_replies: false)
+      summaries = build_thread_summaries(threads, board, config, repo, include_replies: false)
 
       {:ok,
        %{
@@ -1357,52 +1402,46 @@ defmodule Eirinchan.Posts do
           {:ok, map()} | {:error, :not_found}
   def list_threads_page(%BoardRecord{} = board, page, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
-    threads_per_page = Pagination.page_size(config.threads_per_page, 10)
-    max_pages = Pagination.page_size(config.max_pages, 10)
-
-    total_threads =
-      repo.aggregate(
-        from(post in Post, where: post.board_id == ^board.id and is_nil(post.thread_id)),
-        :count,
-        :id
-      )
-
-    total_pages =
-      Pagination.page_count(total_threads, threads_per_page, max_pages: max_pages)
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
+    {threads_per_page, max_pages} = index_page_limits(config)
+    thread_query = index_threads_query(board)
+    total_threads = repo.aggregate(thread_query, :count, :id)
+    total_pages = Pagination.page_count(total_threads, threads_per_page, max_pages: max_pages)
 
     if page < 1 or page > total_pages do
       {:error, :not_found}
     else
       offset = (page - 1) * threads_per_page
 
-      threads =
-        repo.all(
-          from post in Post,
-            where: post.board_id == ^board.id and is_nil(post.thread_id),
-            order_by: [
-              desc: post.sticky,
-              desc_nulls_last: post.bump_at,
-              desc: post.inserted_at,
-              desc: post.id
-            ],
-            limit: ^threads_per_page,
-            offset: ^offset
-        )
+      summaries =
+        from(thread in thread_query, limit: ^threads_per_page, offset: ^offset)
+        |> repo.all()
         |> repo.preload(:extra_files)
+        |> build_thread_summaries(board, config, repo, include_replies: true)
 
-      summaries = build_thread_summaries(board, threads, config, repo, include_replies: true)
       pages = build_pages(board, total_pages, config)
-
-      {:ok,
-       %{
-         board: board,
-         threads: summaries,
-         page: page,
-         total_pages: total_pages,
-         pages: pages
-       }}
+      {:ok, index_page_data(board, summaries, page, total_pages, pages)}
     end
+  end
+
+  defp index_threads_query(board) do
+    from post in Post,
+      where: post.board_id == ^board.id and is_nil(post.thread_id),
+      order_by: [
+        desc: post.sticky,
+        desc_nulls_last: post.bump_at,
+        desc: post.inserted_at,
+        desc: post.id
+      ]
+  end
+
+  defp index_page_limits(config) do
+    {Pagination.page_size(config.threads_per_page, 10),
+     Pagination.page_size(config.max_pages, 10)}
+  end
+
+  defp index_page_data(board, summaries, page, total_pages, pages) do
+    %{board: board, threads: summaries, page: page, total_pages: total_pages, pages: pages}
   end
 
   @spec get_thread(BoardRecord.t(), String.t() | integer(), keyword()) ::
@@ -1741,9 +1780,9 @@ defmodule Eirinchan.Posts do
     :ok
   end
 
-  defp build_thread_summaries(_board, [], _config, _repo, _opts), do: []
+  defp build_thread_summaries([], _board, _config, _repo, _opts), do: []
 
-  defp build_thread_summaries(board, threads, config, repo, opts) do
+  defp build_thread_summaries(threads, board, config, repo, opts) do
     include_replies = Keyword.get(opts, :include_replies, true)
 
     Enum.map(threads, fn thread ->
