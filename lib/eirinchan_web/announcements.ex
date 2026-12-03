@@ -2,6 +2,7 @@ defmodule EirinchanWeb.Announcements do
   @moduledoc false
 
   alias Eirinchan.GlobalMessageRefreshWorker
+  alias Eirinchan.MinecraftPlayerCount
   alias Eirinchan.NewsBlotter
   alias Eirinchan.Settings
   alias Eirinchan.Stats
@@ -9,6 +10,7 @@ defmodule EirinchanWeb.Announcements do
   alias EirinchanWeb.HtmlSanitizer
 
   @default_aggregate_cache_seconds 30
+  @minecraft_condition ~r/^(.*?)\{if\s+minecraft_display\s*>\s*(-?\d+)\s*\}(.*)$/u
 
   @refresh_cache_namespaces [
     :announcement_global_message
@@ -37,7 +39,9 @@ defmodule EirinchanWeb.Announcements do
   end
 
   def expand_text(value, opts \\ []) when is_binary(value) do
-    expand_placeholders_cached(value, opts)
+    value
+    |> expand_placeholders_cached(opts)
+    |> maybe_replace_minecraft_placeholders(opts)
   end
 
   def global_message_html(config, opts \\ []) when is_map(config) do
@@ -85,6 +89,117 @@ defmodule EirinchanWeb.Announcements do
     |> maybe_replace_posts_perhour(opts)
     |> maybe_replace_threads_perhour(opts)
     |> maybe_replace_users_10minutes(opts)
+  end
+
+  defp maybe_replace_minecraft_placeholders(message, opts) do
+    if MinecraftPlayerCount.enabled?(message) do
+      stats = Keyword.get_lazy(opts, :minecraft_stats, &MinecraftPlayerCount.snapshot/0)
+
+      message
+      |> render_count_conditionals(
+        "{if minecraft_display",
+        @minecraft_condition,
+        stats.player_count
+      )
+      |> String.replace("{minecraft_display}", stats.display)
+    else
+      message
+    end
+  end
+
+  defp render_count_conditionals(message, marker, condition, player_count) do
+    if String.contains?(message, marker) do
+      message
+      |> String.replace("\\n", "\n")
+      |> String.split(~r/\r\n|\r|\n/u, trim: false)
+      |> render_conditional_lines(condition, player_count, [])
+      |> Enum.join("\n")
+    else
+      message
+    end
+  end
+
+  defp render_conditional_lines([line, next_line | rest], condition, player_count, rendered) do
+    case count_conditional(line, condition) do
+      {:following_line, prefix, threshold} ->
+        show? = player_count > threshold
+
+        emitted_lines =
+          case {prefix, show?} do
+            {"", true} -> [next_line]
+            {"", false} -> []
+            {prefix, true} -> [prefix, next_line]
+            {prefix, false} -> [prefix]
+          end
+
+        rendered = Enum.reduce(emitted_lines, rendered, fn emitted, acc -> [emitted | acc] end)
+        render_conditional_lines(rest, condition, player_count, rendered)
+
+      {:inline, prefix, threshold, conditional_text} ->
+        show? = player_count > threshold
+
+        rendered =
+          prefix
+          |> inline_conditional_value(conditional_text, show?)
+          |> maybe_prepend_rendered(rendered)
+
+        render_conditional_lines([next_line | rest], condition, player_count, rendered)
+
+      :error ->
+        render_conditional_lines([next_line | rest], condition, player_count, [line | rendered])
+    end
+  end
+
+  defp render_conditional_lines([line], condition, player_count, rendered) do
+    rendered =
+      case count_conditional(line, condition) do
+        {:following_line, "", _threshold} ->
+          rendered
+
+        {:following_line, prefix, _threshold} ->
+          [prefix | rendered]
+
+        {:inline, prefix, threshold, conditional_text} ->
+          prefix
+          |> inline_conditional_value(conditional_text, player_count > threshold)
+          |> maybe_prepend_rendered(rendered)
+
+        :error ->
+          [line | rendered]
+      end
+
+    Enum.reverse(rendered)
+  end
+
+  defp render_conditional_lines([], _condition, _player_count, rendered),
+    do: Enum.reverse(rendered)
+
+  defp inline_conditional_value(prefix, conditional_text, true), do: prefix <> conditional_text
+
+  defp inline_conditional_value(prefix, _conditional_text, false),
+    do: String.trim_trailing(prefix)
+
+  defp maybe_prepend_rendered("", rendered), do: rendered
+  defp maybe_prepend_rendered(value, rendered), do: [value | rendered]
+
+  defp count_conditional(line, condition) do
+    case Regex.run(
+           condition,
+           line,
+           capture: :all_but_first
+         ) do
+      [prefix, threshold, suffix] ->
+        threshold = String.to_integer(threshold)
+
+        if String.trim(suffix) == "" do
+          {:following_line, String.trim_trailing(prefix), threshold}
+        else
+          {:inline, prefix, threshold, suffix}
+        end
+
+      _ ->
+        :error
+    end
   end
 
   defp cacheable_aggregate_placeholders?(message, opts) do

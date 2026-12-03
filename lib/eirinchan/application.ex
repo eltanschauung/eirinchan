@@ -29,6 +29,7 @@ defmodule Eirinchan.Application do
         EirinchanWeb.FragmentCache,
         statistics_snapshot_worker(),
         global_message_refresh_worker(),
+        minecraft_player_count_worker(),
         maintenance_worker(),
         access_list_pruner(),
         health_log_worker(),
@@ -59,6 +60,11 @@ defmodule Eirinchan.Application do
   defp global_message_refresh_worker do
     if Application.get_env(:eirinchan, :start_global_message_refresh_worker, true),
       do: Eirinchan.GlobalMessageRefreshWorker
+  end
+
+  defp minecraft_player_count_worker do
+    if Application.get_env(:eirinchan, :start_global_message_refresh_worker, true),
+      do: Eirinchan.MinecraftPlayerCount
   end
 
   defp statistics_snapshot_worker do
