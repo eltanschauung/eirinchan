@@ -408,7 +408,7 @@ defmodule EirinchanWeb.PageController do
 
         body =
           FlagsPage.expand_dynamic(sanitized_body,
-            flag_assets: flag_assets(flag_config.user_flags),
+            flag_assets: flag_assets(flag_config),
             flag_board: board,
             preview: preview
           )
@@ -465,8 +465,16 @@ defmodule EirinchanWeb.PageController do
 
   defp maybe_add_page_stylesheet(stylesheets, _page), do: stylesheets
 
-  defp flag_assets(user_flags) do
+  defp flag_assets(config) do
     compiled_dir = Path.join([:code.priv_dir(:eirinchan), "static", "flags", "compiled"])
+
+    flag_version =
+      config.uri_flags
+      |> URI.parse()
+      |> Map.get(:query)
+      |> Kernel.||("")
+      |> URI.decode_query()
+      |> Map.get("v")
 
     compiled_dir
     |> File.ls!()
@@ -475,13 +483,13 @@ defmodule EirinchanWeb.PageController do
     |> Enum.map(fn file ->
       url = "/flags/compiled/#{URI.encode(file)}"
       code = Path.rootname(file)
-      title = Map.get(user_flags, code) || Eirinchan.CountryCodes.primary_name_for_code(code) || code
+      title = Map.get(config.user_flags, code) || Eirinchan.CountryCodes.primary_name_for_code(code) || code
       {width, height} = StaticImageDimensions.for_static_path(url) || {16, 11}
 
       %{
         name: code,
         title: title,
-        url: url,
+        url: EirinchanWeb.Layouts.versioned_asset(url, flag_version),
         width: width,
         height: height
       }
