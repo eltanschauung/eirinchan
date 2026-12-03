@@ -969,6 +969,7 @@ defmodule EirinchanWeb.PostComponents do
   attr :hide_fileboard, :boolean, default: false
   attr :own_post_ids, :any, default: MapSet.new()
   attr :show_yous, :boolean, default: false
+  attr :prefer_last_posts?, :boolean, default: true
 
   def body_container(assigns) do
     formatted_html =
@@ -978,7 +979,8 @@ defmodule EirinchanWeb.PostComponents do
         thread: assigns.thread,
         config: assigns.config,
         own_post_ids: assigns.own_post_ids,
-        show_yous: assigns.show_yous
+        show_yous: assigns.show_yous,
+        prefer_last_posts?: Map.get(assigns, :prefer_last_posts?, true)
       })
 
     assigns =
@@ -1068,7 +1070,8 @@ defmodule EirinchanWeb.PostComponents do
         assigns.thread,
         assigns.config,
         own_post_ids: Map.get(assigns, :own_post_ids, MapSet.new()),
-        show_yous: Map.get(assigns, :show_yous, false)
+        show_yous: Map.get(assigns, :show_yous, false),
+        prefer_last_posts?: Map.get(assigns, :prefer_last_posts?, true)
       )
       |> Enum.with_index()
       |> Enum.map_join(fn
@@ -1202,6 +1205,49 @@ defmodule EirinchanWeb.PostComponents do
     |> reply_preview()
     |> to_iodata()
     |> IO.iodata_to_binary()
+  end
+
+  def quote_preview_html(post, thread, board, config) do
+    assigns = %{
+      post: post,
+      thread: thread,
+      board: board,
+      config: config,
+      public_id: PublicIds.public_id(post),
+      op?: is_nil(post.thread_id)
+    }
+
+    assigns
+    |> with_component_assigns()
+    |> quote_preview()
+    |> to_iodata()
+    |> IO.iodata_to_binary()
+  end
+
+  defp quote_preview(assigns) do
+    ~H"""
+    <div
+      class={["post", if(@op?, do: "op", else: "reply")]}
+      data-quote-preview={@public_id}
+      data-board={@board.uri}
+    >
+      <p class="intro">
+        <.post_identity post={@post} board={@board} config={@config} />
+        <a href={PostView.thread_path(@board, @thread, @config) <> "##{@public_id}"}>
+          No. {@public_id}
+        </a>
+      </p>
+      <.files_block post={@post} config={@config} op?={@op?} />
+      <.body_container
+        post={@post}
+        board={@board}
+        thread={@thread}
+        config={@config}
+        op?={@op?}
+        prefer_last_posts?={false}
+      />
+    </div>
+    """
   end
 
   attr :post, :map, required: true
