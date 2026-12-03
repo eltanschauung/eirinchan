@@ -7,6 +7,8 @@ defmodule Eirinchan.WhaleStickers do
   alias Eirinchan.StaticImageDimensions
   alias Eirinchan.WhaleStickers.Defaults
 
+  @sticker_line ~r/^\s*:(.*)$/s
+
   def default_entries, do: Defaults.entries()
 
   def entries(config_or_settings \\ %{})
@@ -47,7 +49,7 @@ defmodule Eirinchan.WhaleStickers do
   end
 
   def replace_line(line, config) when is_binary(line) do
-    case sticker_match(line, entries(config)) do
+    case sticker_match(line, config) do
       nil -> line
       %{entry: entry, rest: rest} -> sticker_html(entry, rest)
     end
@@ -58,7 +60,7 @@ defmodule Eirinchan.WhaleStickers do
   def contains_sticker?(body, config) when is_binary(body) do
     body
     |> String.split("\n")
-    |> Enum.any?(fn line -> sticker_match(line, entries(config)) != nil end)
+    |> Enum.any?(fn line -> sticker_match(line, config) != nil end)
   end
 
   def contains_sticker?(_body, _config), do: false
@@ -103,15 +105,22 @@ defmodule Eirinchan.WhaleStickers do
 
   defp normalize_entry(_), do: nil
 
-  defp sticker_match(line, entries) do
-    Enum.find_value(entries, fn entry ->
-      regex = ~r/^\s*:#{Regex.escape(entry.token)}:(.*)$/s
+  defp sticker_match(line, config) do
+    case Regex.run(@sticker_line, line, capture: :all_but_first) do
+      [candidate] ->
+        Enum.find_value(entries(config), fn entry ->
+          prefix = entry.token <> ":"
+          size = byte_size(prefix)
 
-      case Regex.run(regex, line) do
-        [_, rest] -> %{entry: entry, rest: rest}
-        _ -> nil
-      end
-    end)
+          case candidate do
+            <<^prefix::binary-size(^size), rest::binary>> -> %{entry: entry, rest: rest}
+            _ -> nil
+          end
+        end)
+
+      nil ->
+        nil
+    end
   end
 
   defp sticker_html(entry, rest) do
