@@ -1260,6 +1260,7 @@ defmodule EirinchanWeb.PageControllerTest do
       config_overrides: %{
         user_flag: true,
         multiple_flags: true,
+        uri_flags: "/static/flags/%s.png?v=flag-assets",
         user_flags: %{"meiling" => "Meiling", "tenshi" => "Tenshi"}
       }
     })
@@ -1281,6 +1282,10 @@ defmodule EirinchanWeb.PageControllerTest do
 
     assert Floki.attribute(document, "input[type=search] + .image-canvas img[data-flag-value=tenshi]", "title") ==
              ["Tenshi"]
+
+    assert Floki.attribute(document, ".image-canvas img[data-flag-value=tenshi]", "src") == [
+             "/flags/compiled/tenshi.png?v=flag-assets"
+           ]
 
     assert Floki.attribute(document, "input[type=search][data-flag-search]", "placeholder") == [
              "Search for titles/codes"
