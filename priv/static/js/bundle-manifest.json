@@ -146,10 +146,10 @@
     {
       "label": "maintained:assets/app.js",
       "output": "priv/static/assets/app.js",
-      "output_bytes": 6377,
+      "output_bytes": 5303,
       "public_path": "/assets/app.js",
-      "sha256": "e535f7434a4dc819263e7228201184bb256c1c8bffa99e6ac58b8bc3ad88c9ba",
-      "source_bytes": 11731,
+      "sha256": "3c1c73054c5bff92a1e9644ac1d2810462156783d0fe7bd5e957b12f7c6bcca1",
+      "source_bytes": 9716,
       "sources": [
         "assets/js/app.js"
       ]
@@ -372,6 +372,17 @@
       "source_bytes": 8002,
       "sources": [
         "assets/js/post-hover.js"
+      ]
+    },
+    {
+      "label": "maintained:js/post-quoting.js",
+      "output": "priv/static/js/post-quoting.js",
+      "output_bytes": 2834,
+      "public_path": "/js/post-quoting.js",
+      "sha256": "2afad4b28a01ada68d747215a9c48b5c59f0888bfb9a4c276488a6aa4a2fb238",
+      "source_bytes": 5510,
+      "sources": [
+        "assets/js/post-quoting.js"
       ]
     },
     {
