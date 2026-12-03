@@ -77,6 +77,14 @@ defmodule EirinchanWeb.Layouts do
 
   defp dark_stylesheet?(_stylesheet), do: false
 
+  def versioned_javascript(path, version) do
+    case EirinchanWeb.JsBundles.asset_digest(path) do
+      nil -> versioned_asset(path, version)
+      digest when version in [nil, ""] -> versioned_asset(path, digest)
+      digest -> versioned_asset(path, "#{version}-#{digest}")
+    end
+  end
+
   def versioned_asset(path, nil), do: path
   def versioned_asset(path, ""), do: path
 

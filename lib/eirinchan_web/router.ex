@@ -20,6 +20,12 @@ defmodule EirinchanWeb.Router do
     plug :put_html_no_store
   end
 
+  pipeline :post_preview do
+    plug :accepts, ["html"]
+    plug EirinchanWeb.Plugs.FetchBrowserTimezone
+    plug EirinchanWeb.Plugs.SecureHeaders
+  end
+
   pipeline :uploaded_media do
     plug EirinchanWeb.Plugs.SecureHeaders
   end
@@ -299,6 +305,12 @@ defmodule EirinchanWeb.Router do
 
     get "/:board/thumb/:filename", UploadedFileController, :show_thumb
     get "/:board/src/:filename", UploadedFileController, :show
+  end
+
+  scope "/", EirinchanWeb do
+    pipe_through :post_preview
+
+    get "/:board/res/preview/:post_id", PostPreviewController, :show
   end
 
   scope "/", EirinchanWeb do
