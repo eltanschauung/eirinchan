@@ -1,3 +1,4 @@
+<% local_quote_hrefs = PostView.local_quote_hrefs(@summary.replies, @board, @config) %>
 <div id="global-message-refresh-target">
   <%= if @global_message_html && @global_message_html != "" do %>
     {raw(@global_message_html)}
@@ -77,6 +78,7 @@
         board={@board}
         thread={@summary.thread}
         config={@config}
+        local_quote_hrefs={local_quote_hrefs}
         own_post_ids={@own_post_ids}
         show_yous={@show_yous}
       />

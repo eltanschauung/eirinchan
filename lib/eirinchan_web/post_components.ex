@@ -970,6 +970,7 @@ defmodule EirinchanWeb.PostComponents do
   attr :own_post_ids, :any, default: MapSet.new()
   attr :show_yous, :boolean, default: false
   attr :prefer_last_posts?, :boolean, default: true
+  attr :local_quote_hrefs, :map, default: nil
 
   def body_container(assigns) do
     formatted_html =
@@ -980,7 +981,8 @@ defmodule EirinchanWeb.PostComponents do
         config: assigns.config,
         own_post_ids: assigns.own_post_ids,
         show_yous: assigns.show_yous,
-        prefer_last_posts?: Map.get(assigns, :prefer_last_posts?, true)
+        prefer_last_posts?: Map.get(assigns, :prefer_last_posts?, true),
+        local_quote_hrefs: Map.get(assigns, :local_quote_hrefs)
       })
 
     assigns =
@@ -1071,7 +1073,8 @@ defmodule EirinchanWeb.PostComponents do
         assigns.config,
         own_post_ids: Map.get(assigns, :own_post_ids, MapSet.new()),
         show_yous: Map.get(assigns, :show_yous, false),
-        prefer_last_posts?: Map.get(assigns, :prefer_last_posts?, true)
+        prefer_last_posts?: Map.get(assigns, :prefer_last_posts?, true),
+        local_quote_hrefs: Map.get(assigns, :local_quote_hrefs)
       )
       |> Enum.with_index()
       |> Enum.map_join(fn

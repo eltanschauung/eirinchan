@@ -728,10 +728,17 @@ defmodule EirinchanWeb.PostView do
   end
 
   def body_segments(post, board, thread, config, opts \\ []) do
-    opts =
-      Keyword.put_new_lazy(opts, :local_quote_hrefs, fn ->
-        local_quote_hrefs(post, board, thread, config, Keyword.get(opts, :prefer_last_posts?, true))
-      end)
+    quote_hrefs =
+      Keyword.get(opts, :local_quote_hrefs) ||
+        local_quote_hrefs(
+          post,
+          board,
+          thread,
+          config,
+          Keyword.get(opts, :prefer_last_posts?, true)
+        )
+
+    opts = Keyword.put(opts, :local_quote_hrefs, quote_hrefs)
 
     post
     |> display_body(config)
@@ -1284,6 +1291,12 @@ defmodule EirinchanWeb.PostView do
     end
   end
 
+  def local_quote_hrefs(posts, %Boards.BoardRecord{} = board, config)
+      when is_integer(board.id) do
+    ids = posts |> Enum.flat_map(&extract_local_quote_ids(&1.body)) |> Enum.uniq()
+    resolve_local_quote_hrefs(ids, board, config, true)
+  end
+
   defp local_quote_hrefs(%{body: body}, board, thread, config, prefer_last_posts?),
     do: local_quote_hrefs(body, board, thread, config, prefer_last_posts?)
 
@@ -1296,16 +1309,7 @@ defmodule EirinchanWeb.PostView do
         %{}
 
       is_integer(board.id) ->
-        quoted_posts = Posts.public_posts_map(board, ids)
-        tail_reply_ids =
-          if prefer_last_posts?,
-            do: local_quote_tail_reply_ids(board, Map.values(quoted_posts), config),
-            else: %{}
-
-        quoted_posts
-        |> Enum.into(%{}, fn {public_id, post} ->
-          {public_id, local_quote_ref(board, post, config, tail_reply_ids)}
-        end)
+        resolve_local_quote_hrefs(ids, board, config, prefer_last_posts?)
 
       match?(%Post{}, thread) ->
         current_thread_href = ThreadPaths.thread_path(board, thread, config)
@@ -1323,12 +1327,27 @@ defmodule EirinchanWeb.PostView do
 
   defp local_quote_hrefs(_body, _board, _thread, _config, _prefer_last_posts?), do: %{}
 
+  defp resolve_local_quote_hrefs(ids, board, config, prefer_last_posts?) do
+    quoted_posts = Posts.public_posts_map(board, ids)
+
+    tail_reply_ids =
+      if prefer_last_posts?,
+        do: local_quote_tail_reply_ids(board, Map.values(quoted_posts), config),
+        else: %{}
+
+    Map.new(quoted_posts, fn {public_id, post} ->
+      {public_id, local_quote_ref(board, post, config, tail_reply_ids)}
+    end)
+  end
+
   defp extract_local_quote_ids(body) when is_binary(body) do
     @raw_local_quote_regex
     |> Regex.scan(body, capture: :all_but_first)
     |> Enum.map(fn [_prefix, id, _suffix] -> String.to_integer(id) end)
     |> Enum.uniq()
   end
+
+  defp extract_local_quote_ids(_body), do: []
 
   defp local_quote_ref(%Boards.BoardRecord{} = board, %Post{thread_id: nil} = post, config) do
     %{
@@ -1371,10 +1390,6 @@ defmodule EirinchanWeb.PostView do
     thread_ids =
       posts
       |> Enum.flat_map(fn
-        %Post{thread_id: nil, cached_reply_count: reply_count, id: id}
-        when is_integer(id) and is_integer(reply_count) and reply_count >= config.noko50_min ->
-          [id]
-
         %Post{thread: %Post{id: id, cached_reply_count: reply_count}}
         when is_integer(id) and is_integer(reply_count) and reply_count >= config.noko50_min ->
           [id]
