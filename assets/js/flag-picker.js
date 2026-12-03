@@ -1,9 +1,33 @@
 (function (window, document) {
   "use strict";
 
+  function initGallerySearch(gallery) {
+    var search = gallery.querySelector("[data-flag-search]");
+    if (!search) return;
+    var entries = Array.from(gallery.querySelectorAll(".image-canvas img[data-flag-value]"), function (image) {
+      return {
+        image: image,
+        searchableText: (image.title + " " + image.dataset.flagValue).toLowerCase()
+      };
+    });
+
+    search.addEventListener("input", filter);
+    filter();
+
+    function filter() {
+      var terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      entries.forEach(function (entry) {
+        var matches = terms.every(function (term) { return entry.searchableText.includes(term); });
+        entry.image.style.display = matches ? "" : "none";
+      });
+    }
+  }
+
   function init() {
     var page = document.querySelector("[data-flag-page]");
     if (!page || page.dataset.flagPickerInitialized === "true") return;
+    page.querySelectorAll("[data-flag-gallery]").forEach(initGallerySearch);
+
     var field = page.querySelector('[name="user_flag"]');
     var preview = page.querySelector("[data-flag-preview]");
     if (!field || !preview) return;

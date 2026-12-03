@@ -1279,6 +1279,13 @@ defmodule EirinchanWeb.PageControllerTest do
     assert "meiling" in Jason.decode!(allowed_json)
     assert "tenshi" in Jason.decode!(allowed_json)
 
+    assert Floki.attribute(document, "input[type=search] + .image-canvas img[data-flag-value=tenshi]", "title") ==
+             ["Tenshi"]
+
+    assert Floki.attribute(document, "input[type=search][data-flag-search]", "placeholder") == [
+             "Search for titles/codes"
+           ]
+
     assert Floki.text(Floki.find(document, "[data-flag-preview] .name")) == "Anonymous"
     assert Floki.attribute(document, ~s(.flag-page-shell a[href="/bant"]), "href") == ["/bant"]
     assert Floki.text(Floki.find(document, ".flag-page-shell p")) =~ "to return to /bant/."

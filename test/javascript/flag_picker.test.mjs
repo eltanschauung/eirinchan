@@ -14,7 +14,13 @@ const flag = (code, alt) => ({src: `/flags/compiled/${code}.png`, alt});
 function setup(t, {stored, cookie, value = "country", multiple = true, base = [], withLegacy = false} = {}) {
   const dom = new JSDOM(`<!doctype html><html><head></head><body>
     <div data-flag-page data-flag-page-initialized="true">
-      <div class="image-canvas"><img data-flag-value="meiling" alt="meiling"><img data-flag-value="tenshi" alt="tenshi"></div>
+      <div data-flag-gallery>
+        <input type="search" data-flag-search placeholder="Search for titles/codes">
+        <div class="image-canvas">
+          <img data-flag-value="meiling" alt="Meiling" title="Hong Meiling">
+          <img data-flag-value="tenshi" alt="Tenshi" title="Tenshi Hinanawi">
+        </div>
+      </div>
       <input name="user_flag" id="user_flag" maxlength="300">
       <button id="applyButton" type="button">Apply</button><button id="clearButton" type="button">Clear</button>
       <div data-flag-preview><p class="intro"><span class="name">Anonymous</span><span data-flag-preview-flags></span></p>
@@ -57,6 +63,30 @@ test("gallery clicks assemble ordered post-style flags and persist through the p
     assert.equal(image.getAttribute("style"), h.options.style);
     assert.equal(image.title, image.alt);
   }
+});
+
+test("gallery search matches titles and codes live without changing the picked flags", t => {
+  const h = setup(t, {value: "country"});
+  const search = h.d.querySelector("[data-flag-search]");
+  const visible = () => Array.from(h.d.querySelectorAll(".image-canvas img"))
+    .filter(image => image.style.display !== "none")
+    .map(image => image.dataset.flagValue);
+  const searchFor = query => {
+    search.value = query;
+    search.dispatchEvent(new h.w.Event("input", {bubbles: true}));
+  };
+
+  searchFor("  HONG  MEI ");
+  assert.deepEqual(visible(), ["meiling"]);
+  assert.equal(h.field.value, "country");
+  searchFor("tenshi");
+  assert.deepEqual(visible(), ["tenshi"]);
+  h.click('[data-flag-value="tenshi"]');
+  assert.equal(h.field.value, "country,tenshi");
+  searchFor("missing");
+  assert.deepEqual(visible(), []);
+  searchFor("");
+  assert.deepEqual(visible(), ["meiling", "tenshi"]);
 });
 
 test("typing normalizes names, preserves duplicate order, and empty input previews the privacy fallback", t => {
