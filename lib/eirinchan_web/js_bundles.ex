@@ -2,7 +2,12 @@ defmodule EirinchanWeb.JsBundles do
   @moduledoc false
 
   @manifest Path.expand("../../priv/static/js/bundle-manifest.json", __DIR__)
+  @legacy_main Path.expand("../../priv/static/main.js", __DIR__)
   @external_resource @manifest
+  @external_resource @legacy_main
+  @legacy_main_digest :crypto.hash(:sha256, File.read!(@legacy_main))
+                      |> Base.encode16(case: :lower)
+                      |> binary_part(0, 16)
   @asset_digests @manifest
                  |> File.read!()
                  |> Jason.decode!()
@@ -12,6 +17,7 @@ defmodule EirinchanWeb.JsBundles do
                  |> Map.new(fn %{"public_path" => path, "sha256" => digest} ->
                    {path, binary_part(digest, 0, 16)}
                  end)
+                 |> Map.put("/main.js", @legacy_main_digest)
 
   @bundle_order [:core, :default, :thread, :index, :catalog, :ukko, :search]
 
@@ -121,6 +127,7 @@ defmodule EirinchanWeb.JsBundles do
     "js/options/user-css.js" => "assets/js/options/user-css.js",
     "js/options/user-js.js" => "assets/js/options/user-js.js",
     "js/post-hover.js" => "assets/js/post-hover.js",
+    "js/post-quoting.js" => "assets/js/post-quoting.js",
     "js/post-filter.js" => "assets/js/post-filter.js",
     "js/post-actions.js" => "assets/js/post-actions.js",
     "js/poster-id-highlighting.js" => "assets/js/poster-id-highlighting.js",

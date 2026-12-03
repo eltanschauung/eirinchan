@@ -99,6 +99,8 @@
       as="image"
       href={versioned_asset(asset, assigns[:asset_version])}
     />
+    <script defer src={versioned_javascript("/js/post-quoting.js", assigns[:asset_version])}>
+    </script>
     <script
       :for={script_url <- assigns[:eager_javascript_urls] || []}
       defer
