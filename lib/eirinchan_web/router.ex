@@ -195,6 +195,7 @@ defmodule EirinchanWeb.Router do
   scope "/", EirinchanWeb do
     pipe_through :public_json
 
+    post "/watcher/:board/mentions/seen", ThreadWatcherController, :acknowledge_mentions
     post "/watcher/:board/:thread_id", ThreadWatcherController, :create
     delete "/watcher/:board/:thread_id", ThreadWatcherController, :delete
     patch "/watcher/:board/:thread_id", ThreadWatcherController, :update

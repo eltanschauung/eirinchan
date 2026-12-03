@@ -4,6 +4,7 @@ defmodule EirinchanWeb.ThreadWatcherControllerTest do
   alias Eirinchan.Posts.PublicIds
 
   alias Eirinchan.ThreadWatcher
+
   test "watches and unwatches a thread with browser token", %{conn: conn} do
     board = board_fixture(%{uri: "watch", title: "Watch"})
     thread = thread_fixture(board, %{body: "Watch me"})
@@ -181,11 +182,54 @@ defmodule EirinchanWeb.ThreadWatcherControllerTest do
     assert ThreadWatcher.list_watches(token) == []
   end
 
+  test "acknowledges one visible mention without clearing earlier or other unread posts", %{
+    conn: conn
+  } do
+    board = board_fixture()
+    thread = thread_fixture(board)
+    token = browser_token("index-visible-mention")
+    {:ok, _} = Eirinchan.PostOwnership.record(token, thread.id)
+    {:ok, _} = ThreadWatcher.watch_thread(token, board.uri, thread.id)
+    earlier = reply_fixture(board, thread, %{body: ">>#{PublicIds.public_id(thread)} earlier"})
+    visible = reply_fixture(board, thread, %{body: ">>#{PublicIds.public_id(thread)} visible"})
+    ordinary = reply_fixture(board, thread, %{body: "Ordinary unread reply"})
+    {conn, csrf_token} = json_conn_with_csrf(conn, token)
+
+    response =
+      conn
+      |> put_req_header("x-csrf-token", csrf_token)
+      |> post("/watcher/#{board.uri}/mentions/seen", %{
+        "post_ids" => [
+          PublicIds.public_id(visible),
+          PublicIds.public_id(visible),
+          PublicIds.public_id(ordinary)
+        ]
+      })
+
+    assert %{"ok" => true, "watcher_unread_count" => 3, "watcher_you_count" => 1} =
+             json_response(response, 200)
+
+    assert [summary] = ThreadWatcher.list_watch_summaries(token)
+    assert summary.you_unread_post_id == PublicIds.public_id(earlier)
+    assert summary.last_seen_post_id == PublicIds.public_id(thread)
+
+    assert {:ok, 0} =
+             ThreadWatcher.acknowledge_mentions(token, board.uri, [PublicIds.public_id(visible)])
+
+    {:ok, _} = ThreadWatcher.mark_seen(token, board.uri, thread.id, visible.id)
+    assert Eirinchan.Repo.aggregate(Eirinchan.ThreadWatcher.SeenMention, :count) == 0
+    assert %{watcher_you_count: 0, watcher_unread_count: 1} = ThreadWatcher.watch_metrics(token)
+  end
+
   defp json_conn_with_csrf(conn, browser_token) do
     csrf_conn =
       conn
-      |> put_req_cookie("__Host-eirinchan_browser", Eirinchan.BrowserIdentity.issue(browser_token))
+      |> put_req_cookie(
+        "__Host-eirinchan_browser",
+        Eirinchan.BrowserIdentity.issue(browser_token)
+      )
       |> get("/csrf-token")
+
     %{"csrf_token" => csrf_token} = json_response(csrf_conn, 200)
 
     {recycle(csrf_conn) |> put_req_header("accept", "application/json"), csrf_token}
