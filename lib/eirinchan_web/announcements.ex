@@ -3,6 +3,7 @@ defmodule EirinchanWeb.Announcements do
 
   alias Eirinchan.AprilFoolsTeams
   alias Eirinchan.GlobalMessageRefreshWorker
+  alias Eirinchan.MinecraftPlayerCount
   alias Eirinchan.NewsBlotter
   alias Eirinchan.Settings
   alias Eirinchan.Stats
@@ -11,6 +12,8 @@ defmodule EirinchanWeb.Announcements do
   alias EirinchanWeb.HtmlSanitizer
 
   @default_aggregate_cache_seconds 30
+  @tf2_condition ~r/^(.*?)\{if\s+tf2_display\s*>\s*(-?\d+)\s*\}(.*)$/u
+  @minecraft_condition ~r/^(.*?)\{if\s+minecraft_display\s*>\s*(-?\d+)\s*\}(.*)$/u
 
   @refresh_cache_namespaces [
     :announcement_global_message,
@@ -40,7 +43,9 @@ defmodule EirinchanWeb.Announcements do
   end
 
   def expand_text(value, opts \\ []) when is_binary(value) do
-    expand_placeholders_cached(value, opts)
+    value
+    |> expand_placeholders_cached(opts)
+    |> maybe_replace_minecraft_placeholders(opts)
   end
 
   def global_message_html(config, opts \\ []) when is_map(config) do
@@ -97,7 +102,7 @@ defmodule EirinchanWeb.Announcements do
       stats = cached_tf2_stats(opts)
 
       message
-      |> maybe_render_tf2_conditionals(stats)
+      |> render_count_conditionals("{if tf2_display", @tf2_condition, stats.player_count)
       |> String.replace("{tf2_display}", stats.display)
     else
       message
@@ -127,20 +132,36 @@ defmodule EirinchanWeb.Announcements do
     end)
   end
 
-  defp maybe_render_tf2_conditionals(message, stats) do
-    if String.contains?(message, "{if tf2_display") do
+  defp maybe_replace_minecraft_placeholders(message, opts) do
+    if MinecraftPlayerCount.enabled?(message) do
+      stats = Keyword.get_lazy(opts, :minecraft_stats, &MinecraftPlayerCount.snapshot/0)
+
+      message
+      |> render_count_conditionals(
+        "{if minecraft_display",
+        @minecraft_condition,
+        stats.player_count
+      )
+      |> String.replace("{minecraft_display}", stats.display)
+    else
+      message
+    end
+  end
+
+  defp render_count_conditionals(message, marker, condition, player_count) do
+    if String.contains?(message, marker) do
       message
       |> String.replace("\\n", "\n")
       |> String.split(~r/\r\n|\r|\n/u, trim: false)
-      |> render_tf2_conditional_lines(stats.player_count, [])
+      |> render_conditional_lines(condition, player_count, [])
       |> Enum.join("\n")
     else
       message
     end
   end
 
-  defp render_tf2_conditional_lines([line, next_line | rest], player_count, rendered) do
-    case tf2_conditional(line) do
+  defp render_conditional_lines([line, next_line | rest], condition, player_count, rendered) do
+    case count_conditional(line, condition) do
       {:following_line, prefix, threshold} ->
         show? = player_count > threshold
 
@@ -153,7 +174,7 @@ defmodule EirinchanWeb.Announcements do
           end
 
         rendered = Enum.reduce(emitted_lines, rendered, fn emitted, acc -> [emitted | acc] end)
-        render_tf2_conditional_lines(rest, player_count, rendered)
+        render_conditional_lines(rest, condition, player_count, rendered)
 
       {:inline, prefix, threshold, conditional_text} ->
         show? = player_count > threshold
@@ -163,16 +184,16 @@ defmodule EirinchanWeb.Announcements do
           |> inline_conditional_value(conditional_text, show?)
           |> maybe_prepend_rendered(rendered)
 
-        render_tf2_conditional_lines([next_line | rest], player_count, rendered)
+        render_conditional_lines([next_line | rest], condition, player_count, rendered)
 
       :error ->
-        render_tf2_conditional_lines([next_line | rest], player_count, [line | rendered])
+        render_conditional_lines([next_line | rest], condition, player_count, [line | rendered])
     end
   end
 
-  defp render_tf2_conditional_lines([line], player_count, rendered) do
+  defp render_conditional_lines([line], condition, player_count, rendered) do
     rendered =
-      case tf2_conditional(line) do
+      case count_conditional(line, condition) do
         {:following_line, "", _threshold} ->
           rendered
 
@@ -191,7 +212,8 @@ defmodule EirinchanWeb.Announcements do
     Enum.reverse(rendered)
   end
 
-  defp render_tf2_conditional_lines([], _player_count, rendered), do: Enum.reverse(rendered)
+  defp render_conditional_lines([], _condition, _player_count, rendered),
+    do: Enum.reverse(rendered)
 
   defp inline_conditional_value(prefix, conditional_text, true), do: prefix <> conditional_text
 
@@ -201,9 +223,9 @@ defmodule EirinchanWeb.Announcements do
   defp maybe_prepend_rendered("", rendered), do: rendered
   defp maybe_prepend_rendered(value, rendered), do: [value | rendered]
 
-  defp tf2_conditional(line) do
+  defp count_conditional(line, condition) do
     case Regex.run(
-           ~r/^(.*?)\{if\s+tf2_display\s*>\s*(-?\d+)\s*\}(.*)$/u,
+           condition,
            line,
            capture: :all_but_first
          ) do

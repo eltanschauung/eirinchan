@@ -12,6 +12,42 @@ defmodule EirinchanWeb.AnnouncementsTest do
     :ok
   end
 
+  test "Minecraft appears below TF2 at one player and vanishes at zero" do
+    config = %{
+      global_message:
+        "{stats.users_10minutes} active\\n{if tf2_display > 0}\\nTF2 playercount: {tf2_display}\\n" <>
+          "{if minecraft_display > 0}Minecraft playercount: {minecraft_display}\\nAfter"
+    }
+
+    opts = [
+      aggregate_now: 991_000,
+      board_ids: [1],
+      users_10minutes_fetcher: fn -> 5 end,
+      tf2_now: 991_000,
+      tf2_fetcher: fn -> {:ok, %{"success" => true, "player_count" => 3, "display" => "3"}} end
+    ]
+
+    assert Announcements.global_message(
+             config,
+             opts ++ [minecraft_stats: %{player_count: 1, display: "1/101"}]
+           ) ==
+             "5 active\nTF2 playercount: 3\nMinecraft playercount: 1/101\nAfter"
+
+    assert Announcements.global_message(
+             config,
+             opts ++ [minecraft_stats: %{player_count: 2, display: "2/101"}]
+           ) ==
+             "5 active\nTF2 playercount: 3\nMinecraft playercount: 2/101\nAfter"
+
+    assert Announcements.global_message(
+             config,
+             opts ++ [minecraft_stats: %{player_count: 0, display: "0/101"}]
+           ) ==
+             "5 active\nTF2 playercount: 3\nAfter"
+
+    assert Announcements.global_message(config, opts) == "5 active\nTF2 playercount: 3\nAfter"
+  end
+
   test "global message resolves april fools team placeholders for name colour and post_count" do
     team =
       Repo.get!(AprilFoolsTeam, 6)

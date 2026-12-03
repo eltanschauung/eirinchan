@@ -9,6 +9,11 @@
   <h2>Global Message</h2>
   <form action={~p"/manage/announcement/browser"} method="post">
     <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+    <p>
+      For a local Minecraft server, add
+      <code phx-no-curly-interpolation>{if minecraft_display &gt; 0}Minecraft playercount: {minecraft_display}</code>
+      on its own line.
+    </p>
     <input type="hidden" name="editor" value="global_message" />
     <label>
       <span>Body</span>
