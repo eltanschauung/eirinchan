@@ -1,16 +1,29 @@
 <div class="center-container">
-  <div class="image-canvas">
-    <%= for asset <- @flag_assets do %>
-      <img
-        src={asset.url}
-        alt={asset.name}
-        title={asset.name}
-        data-flag-value={asset.name}
-        width={asset.width}
-        height={asset.height}
-        loading="eager"
-        decoding="async"
-      />
-    <% end %>
+  <div
+    data-flag-gallery
+    style="display:grid;gap:.35rem;width:256px;max-width:100%;min-width:0;"
+  >
+    <input
+      type="search"
+      data-flag-search
+      aria-label="Search flags by title or code"
+      placeholder="Search for titles/codes"
+      autocomplete="off"
+      style="box-sizing:border-box;width:100%;min-width:0;"
+    />
+    <div class="image-canvas" style="width:100%;max-width:100%;">
+      <%= for asset <- @flag_assets do %>
+        <img
+          src={asset.url}
+          alt={asset.title}
+          title={asset.title}
+          data-flag-value={asset.name}
+          width={asset.width}
+          height={asset.height}
+          loading="eager"
+          decoding="async"
+        />
+      <% end %>
+    </div>
   </div>
 </div>

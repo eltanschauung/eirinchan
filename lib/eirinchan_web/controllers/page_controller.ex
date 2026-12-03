@@ -379,7 +379,6 @@ defmodule EirinchanWeb.PageController do
       )
 
     sanitized_body = HtmlSanitizer.sanitize_fragment(page.body || "")
-    current_flag_assets = flag_assets()
     user_flag_config = if(page.slug == "flags", do: flag_user_config(boards, conn))
 
     public_page_opts = [
@@ -398,16 +397,18 @@ defmodule EirinchanWeb.PageController do
 
     {flag_body_html, public_page_assigns} =
       if page.slug == "flags" do
+        flag_config = user_flag_config || Settings.effective_instance_config()
+
         preview =
           FlagsPage.preview_data(
-            user_flag_config || Settings.effective_instance_config(),
+            flag_config,
             %{remote_ip: EirinchanWeb.RequestMeta.effective_remote_ip(conn)},
             Keyword.get(public_page_assigns, :user_flag_value) || "country"
           )
 
         body =
           FlagsPage.expand_dynamic(sanitized_body,
-            flag_assets: current_flag_assets,
+            flag_assets: flag_assets(flag_config.user_flags),
             flag_board: board,
             preview: preview
           )
@@ -464,7 +465,7 @@ defmodule EirinchanWeb.PageController do
 
   defp maybe_add_page_stylesheet(stylesheets, _page), do: stylesheets
 
-  defp flag_assets do
+  defp flag_assets(user_flags) do
     compiled_dir = Path.join([:code.priv_dir(:eirinchan), "static", "flags", "compiled"])
 
     compiled_dir
@@ -473,10 +474,13 @@ defmodule EirinchanWeb.PageController do
     |> Enum.sort()
     |> Enum.map(fn file ->
       url = "/flags/compiled/#{URI.encode(file)}"
+      code = Path.rootname(file)
+      title = Map.get(user_flags, code) || Eirinchan.CountryCodes.primary_name_for_code(code) || code
       {width, height} = StaticImageDimensions.for_static_path(url) || {16, 11}
 
       %{
-        name: Path.rootname(file),
+        name: code,
+        title: title,
         url: url,
         width: width,
         height: height

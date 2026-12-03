@@ -223,10 +223,10 @@
     {
       "label": "maintained:js/flag-picker.js",
       "output": "priv/static/js/flag-picker.js",
-      "output_bytes": 2028,
+      "output_bytes": 2546,
       "public_path": "/js/flag-picker.js",
-      "sha256": "8b712d7dd5848ef306b06d33caa920fab5249833860acf3f78044d4d758530ba",
-      "source_bytes": 3918,
+      "sha256": "1047f5b1dc9e2af97987206366442d232e9e13ac9644017a841cc89b0c4b58ad",
+      "source_bytes": 4762,
       "sources": [
         "assets/js/flag-picker.js"
       ]
