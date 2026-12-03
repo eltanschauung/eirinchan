@@ -641,15 +641,11 @@ defmodule EirinchanWeb.PageController do
     |> Enum.flat_map(fn board ->
       config = board_config(board)
 
-      case Posts.list_page_data(board, config: config) do
-        {:ok, pages} ->
-          Enum.flat_map(pages, fn page ->
-            Enum.map(page.threads, &%{board: board, config: config, summary: &1})
-          end)
+      {:ok, pages} = Posts.list_page_data(board, config: config)
 
-        _ ->
-          []
-      end
+      Enum.flat_map(pages, fn page ->
+        Enum.map(page.threads, &%{board: board, config: config, summary: &1})
+      end)
     end)
   end
 
