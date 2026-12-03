@@ -7,10 +7,17 @@ import {JSDOM} from "jsdom";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const jquerySource = await readFile(path.join(projectRoot, "priv/static/js/jquery.min.js"), "utf8");
-const updaterSource = await readFile(path.join(projectRoot, "priv/static/js/auto-reload.js"), "utf8");
+const liveContentSource = await readFile(path.join(projectRoot, "assets/js/live-content.js"), "utf8");
+const updaterSource = await readFile(path.join(projectRoot, "assets/js/auto-reload.js"), "utf8");
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function waitForRequest(requests, index) {
+  for (let i = 0; i < 200 && !requests[index]; i++) await delay(5);
+  assert.ok(requests[index], "expected a live refresh request");
+  return requests[index];
 }
 
 async function setup({deleteChecked = false, configureWindow, pageKind = "index"} = {}) {
@@ -40,11 +47,13 @@ async function setup({deleteChecked = false, configureWindow, pageKind = "index"
   const requests = [];
   dom.window.eval(jquerySource);
   if (configureWindow) configureWindow(dom.window);
-  dom.window.jQuery.ajax = () => {
+  dom.window.eval(liveContentSource);
+  dom.window.jQuery.ajax = (options) => {
     const doneCallbacks = [];
     const failCallbacks = [];
     const alwaysCallbacks = [];
     const request = {
+      options,
       aborted: false,
       done(callback) {
         doneCallbacks.push(callback);
@@ -201,6 +210,8 @@ test("thread updates replace changed ownership markers but retain unchanged repl
   const oldChanged = dom.window.document.getElementById("reply_1");
   target.insertAdjacentHTML("beforeend", '<div class="post reply" id="reply_2" data-fragment-version="stable"></div><br class="clear">');
   const oldUnchanged = dom.window.document.getElementById("reply_2");
+  const observer = new dom.window.MutationObserver(() => {});
+  observer.observe(target, {childList: true});
   await delay(25);
   assert.equal(requests.length, 1);
   requests[0].resolve(`<!doctype html><html><body>
@@ -211,8 +222,59 @@ test("thread updates replace changed ownership markers but retain unchanged repl
   </body></html>`);
   assert.notEqual(dom.window.document.getElementById("reply_1"), oldChanged);
   assert.equal(dom.window.document.getElementById("reply_2"), oldUnchanged);
+  assert.ok(observer.takeRecords().every((record) => !Array.from(record.removedNodes).includes(oldUnchanged)));
   assert.ok(dom.window.document.querySelector("#reply_1 .own_post"));
   dom.window.close();
+});
+
+for (const {pageKind, name, markup, playing, visible} of [
+  {pageKind: "index", name: "a queued image", markup: '<a data-live-media-active><img class="full-image"></a>'},
+  {pageKind: "thread", name: "an iframe", markup: '<iframe title="Embed"></iframe>'},
+  {pageKind: "index", name: "an external object", markup: '<object data="/fixture.bin"></object>'},
+  {pageKind: "thread", name: "audio playing without a layout box", markup: '<audio></audio>', playing: true},
+  {pageKind: "thread", name: "a paused but open video", markup: '<video></video>', visible: true}
+]) {
+  test(`${pageKind} defers a response if ${name} opens after the request starts`, async (t) => {
+    const {dom, requests} = await setup({pageKind});
+    t.after(() => dom.window.close());
+    const {document} = dom.window;
+    const targetId = pageKind === "thread" ? "thread-refresh-target" : "board-refresh-target";
+    const target = document.getElementById(targetId);
+    const oldest = await waitForRequest(requests, 0);
+
+    const owner = pageKind === "thread" ? document.getElementById("reply_1") : target;
+    owner.insertAdjacentHTML("beforeend", markup);
+    const media = owner.lastElementChild;
+    let shown = visible;
+    if (visible) media.getClientRects = () => shown ? [{}] : [];
+    if (playing) Object.defineProperty(media, "paused", {value: false});
+    oldest.resolve(`<div id="${targetId}" data-fragment-md5="obsolete"></div>`);
+    assert.equal(document.getElementById(targetId), target);
+    assert.equal(target.dataset.fragmentMd5, "current");
+    assert.equal(media.isConnected, true);
+    await delay(25);
+    assert.equal(requests.length, 1);
+
+    if (visible) shown = false;
+    else media.remove();
+    const newest = await waitForRequest(requests, 1);
+    assert.equal(newest.options.headers["If-None-Match"], '"current"');
+    newest.resolve(`<div id="${targetId}" data-fragment-md5="fresh"></div>`);
+    assert.equal(document.getElementById(targetId).dataset.fragmentMd5, "fresh");
+  });
+}
+
+test("the thread updater leaves media outside the refreshed replies alone", async (t) => {
+  const {dom, requests} = await setup({pageKind: "thread", configureWindow(window) {
+    window.document.body.insertAdjacentHTML("afterbegin", '<iframe id="op-player" title="OP embed"></iframe>');
+  }});
+  t.after(() => dom.window.close());
+  const iframe = dom.window.document.getElementById("op-player");
+  const playerWindow = iframe.contentWindow;
+  const request = await waitForRequest(requests, 0);
+  request.resolve('<div id="thread-refresh-target" data-fragment-md5="fresh"></div>');
+  assert.equal(dom.window.document.getElementById("thread-refresh-target").dataset.fragmentMd5, "fresh");
+  assert.equal(iframe.contentWindow, playerWindow);
 });
 
 test("thread refreshes defer until an unsuccessful post attempt clears", async () => {

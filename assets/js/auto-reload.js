@@ -10,7 +10,8 @@ window.auto_reload_enabled = true;
   "use strict";
 
   var $ = window.jQuery;
-  if (!$ || typeof window.URL !== "function" || typeof window.DOMParser !== "function") {
+  var liveContent = window.EirinchanLiveContent;
+  if (!$ || !liveContent || typeof window.URL !== "function" || typeof window.DOMParser !== "function") {
     return;
   }
 
@@ -289,27 +290,12 @@ window.auto_reload_enabled = true;
       return new window.DOMParser().parseFromString(markup, "text/html");
     }
 
-    function elementVisible(element) {
-      return !!(element && element.offsetParent);
-    }
-
-    function shouldDeferForMedia() {
-      if (pageKind === "index" && window.EirinchanThreadExpansion && window.EirinchanThreadExpansion.isLoading()) {
-        return true;
-      }
-
-      if (document.querySelector("img.full-image[src]")) {
-        return true;
-      }
-
-      return (
-        Array.prototype.some.call(document.querySelectorAll("audio, video"), elementVisible) ||
-        Array.prototype.some.call(
-          document.querySelectorAll(".video-container iframe"),
-          elementVisible
-        ) ||
-        Array.prototype.some.call(document.querySelectorAll(".post-hover"), elementVisible)
-      );
+    function refreshBlocked() {
+      return (pageKind === "thread" && postSubmissionActive()) ||
+        (pageKind === "index" && window.EirinchanThreadExpansion && window.EirinchanThreadExpansion.isLoading()) ||
+        liveContent.hasActiveMedia(adapter.currentTarget()) ||
+        liveContent.hasActiveMedia(document.getElementById("global-message-refresh-target")) ||
+        !!document.querySelector(".post-hover, #chx_hoverImage");
     }
 
     function finishRequest(request) {
@@ -329,12 +315,7 @@ window.auto_reload_enabled = true;
         return false;
       }
 
-      if (pageKind === "thread" && postSubmissionActive()) {
-        scheduleIfEnabled(minimumDelay);
-        return false;
-      }
-
-      if (shouldDeferForMedia()) {
+      if (refreshBlocked()) {
         scheduleIfEnabled(minimumDelay);
         return false;
       }
@@ -361,7 +342,9 @@ window.auto_reload_enabled = true;
         // Never let a response captured before active user work replace newer
         // post state or JS-added controls.
         if (
+          state.suspended ||
           !enabled() ||
+          request.eirinchanPagehideAbort ||
           request.eirinchanPostSelectionAbort ||
           request.eirinchanPostSubmissionAbort ||
           request.eirinchanMutationGeneration !== state.mutationGeneration
@@ -372,6 +355,13 @@ window.auto_reload_enabled = true;
         }
 
         if ((xhr && xhr.status === 304) || textStatus === "notmodified") {
+          scheduleIfEnabled(minimumDelay);
+          return;
+        }
+
+        // Media may have opened after the request started. Keep the old ETag
+        // and fetch current markup once the affected view is safe to update.
+        if (refreshBlocked()) {
           scheduleIfEnabled(minimumDelay);
           return;
         }
@@ -686,12 +676,6 @@ window.auto_reload_enabled = true;
       return { ok: true, newItems: newPostIds.length };
     }
 
-    function directReplyNodes(target) {
-      return Array.prototype.filter.call(target.children, function (node) {
-        return node.matches && node.matches("div.post.reply[id]");
-      });
-    }
-
     function preserveReplyUiState(current, replacement) {
       var currentCheckbox = current.querySelector("input.delete");
       var replacementCheckbox = replacement.querySelector("input.delete");
@@ -718,10 +702,6 @@ window.auto_reload_enabled = true;
       }
     }
 
-    function replyVersion(reply) {
-      return reply.getAttribute("data-fragment-version") || "";
-    }
-
     function initializeChangedReply(reply, isNew) {
       initFragment(reply, { reason: isNew ? "auto-reload-thread-new" : "auto-reload-thread-change" });
 
@@ -743,36 +723,27 @@ window.auto_reload_enabled = true;
       }
 
       var currentById = {};
-      directReplyNodes(current).forEach(function (reply) {
+      liveContent.replies(current).forEach(function (reply) {
         currentById[reply.id] = reply;
       });
 
       var changedReplies = [];
       var newReplies = [];
-      var nextReplies = document.createDocumentFragment();
-
-      directReplyNodes(replacement).forEach(function (incoming) {
+      var nextReplies = liveContent.replies(replacement).map(function (incoming) {
         var existing = currentById[incoming.id];
+        if (liveContent.sameReplyVersion(existing, incoming)) return existing;
+
         var clone = incoming.cloneNode(true);
-        var reply = existing;
-
-        if (!existing) {
-          reply = clone;
-          newReplies.push(clone);
-        } else if (replyVersion(existing) !== replyVersion(clone)) {
+        if (existing) {
           preserveReplyUiState(existing, clone);
-          reply = clone;
           changedReplies.push(clone);
+        } else {
+          newReplies.push(clone);
         }
-
-        nextReplies.appendChild(reply);
-        nextReplies.appendChild(document.createElement("br")).className = "clear";
+        return clone;
       });
 
-      while (current.firstChild) {
-        current.removeChild(current.firstChild);
-      }
-      current.appendChild(nextReplies);
+      liveContent.reconcileReplies(current, nextReplies);
 
       changedReplies.forEach(function (reply) {
         initializeChangedReply(reply, false);

@@ -119,6 +119,7 @@ defmodule EirinchanWeb.JsBundles do
     "js/auth-redirect.js" => "assets/js/auth-redirect.js",
     "js/blotter.js" => "assets/js/blotter.js",
     "js/inline-expanding.js" => "assets/js/inline-expanding.js",
+    "js/live-content.js" => "assets/js/live-content.js",
     "js/image-hover.js" => "assets/js/image-hover.js",
     "js/manage-forms.js" => "assets/js/manage-forms.js",
     "js/mobile-style.js" => "assets/js/mobile-style.js",

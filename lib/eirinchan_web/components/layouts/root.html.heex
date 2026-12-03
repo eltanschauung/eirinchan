@@ -101,6 +101,8 @@
     />
     <script defer src={versioned_javascript("/js/post-quoting.js", assigns[:asset_version])}>
     </script>
+    <script defer src={versioned_javascript("/js/live-content.js", assigns[:asset_version])}>
+    </script>
     <script
       :for={script_url <- assigns[:eager_javascript_urls] || []}
       defer
