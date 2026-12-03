@@ -105,6 +105,35 @@ defmodule EirinchanWeb.ThreadWatcherController do
     end
   end
 
+  def acknowledge_mentions(conn, %{"board" => board_uri, "post_ids" => post_ids})
+      when is_list(post_ids) do
+    ids =
+      post_ids
+      |> Enum.take(100)
+      |> Enum.flat_map(fn id ->
+        case EirinchanWeb.Param.database_id(id) do
+          {:ok, id} -> [id]
+          :error -> []
+        end
+      end)
+      |> Enum.uniq()
+
+    with {:ok, board} <- fetch_board(board_uri),
+         browser_ref when is_binary(browser_ref) <- conn.assigns[:browser_ref],
+         true <- ids != [],
+         true <- EirinchanWeb.ShowYous.enabled?(conn),
+         {:ok, _count} <- ThreadWatcher.acknowledge_mentions(browser_ref, board.uri, ids) do
+      conn
+      |> put_resp_header("cache-control", "private, no-store")
+      |> json(Map.put(watcher_metrics(browser_ref), :ok, true))
+    else
+      {:error, :not_found} -> send_resp(conn, :not_found, "")
+      _ -> send_resp(conn, :unprocessable_entity, "")
+    end
+  end
+
+  def acknowledge_mentions(conn, _params), do: send_resp(conn, :unprocessable_entity, "")
+
   def clear(conn, _params) do
     case conn.assigns[:browser_ref] do
       browser_ref when is_binary(browser_ref) ->
