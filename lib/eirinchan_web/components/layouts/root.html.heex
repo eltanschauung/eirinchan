@@ -23,6 +23,10 @@
     <link rel="dns-prefetch" href="//www.youtube.com" />
     <link rel="preconnect" href="https://www.youtube.com" crossorigin />
     <link :if={assigns[:favicon_url]} rel="icon" href={assigns[:favicon_url]} />
+    <%= if assigns[:favicon_url] == "/favicon.ico" do %>
+      <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
+      <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <% end %>
     <%= if description = default_website_description(assigns[:website_description], assigns[:head_extra_meta_tags]) do %>
       <meta name="description" content={description} />
       <meta property="og:description" content={description} />

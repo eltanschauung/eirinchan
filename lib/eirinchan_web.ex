@@ -46,6 +46,8 @@ defmodule EirinchanWeb do
         eientei_night.jpg
         christmas_alice.png
         favicon.ico
+        favicon.png
+        apple-touch-icon.png
         lei_heng.png
         reisen_up.png
         robots.txt
