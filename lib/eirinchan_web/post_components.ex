@@ -159,7 +159,7 @@ defmodule EirinchanWeb.PostComponents do
     <footer>
       <p class="unimportant" style="margin-top:20px;text-align:center;">
         - Tinyboard + vichan 5.2.2 +
-        <a href="https://github.com/eltanschauung/eirinchan-devel">Eirinchan</a>
+        <a href="https://github.com/eltanschauung/eirinchan">Eirinchan</a>
         -<br /> Tinyboard Copyright &copy; 2010-2014 Tinyboard Development Group<br />
         vichan Copyright &copy; 2012-2026 vichan-devel<br />
       </p>

@@ -29,7 +29,7 @@ RUN mix local.hex --force && mix local.rebar --force
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-COPY mix.exs mix.lock ./
+COPY mix.exs mix.lock VERSION ./
 COPY config ./config
 RUN mix deps.get --only prod && mix deps.compile
 
@@ -69,6 +69,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=builder --chown=root:root /opt/eirinchan /app
+COPY LICENSE /app/LICENSE
+COPY LICENSES /app/LICENSES
 COPY --chown=root:root docker/entrypoint.sh /usr/local/bin/eirinchan-entrypoint
 
 RUN chmod 0755 /usr/local/bin/eirinchan-entrypoint \
