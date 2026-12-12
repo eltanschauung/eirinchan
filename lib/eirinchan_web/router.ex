@@ -97,6 +97,7 @@ defmodule EirinchanWeb.Router do
     get "/login", ManagePageController, :login
     post "/login/browser", ManagePageController, :create_session
     get "/", ManagePageController, :dashboard
+    get "/posting", ManagePageController, :posting
     get "/config/browser", ManagePageController, :config
     patch "/config/browser", ManagePageController, :update_config
     get "/boardlist/browser", ManagePageController, :boardlist
