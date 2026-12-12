@@ -12,12 +12,27 @@ defmodule Eirinchan.Uploads do
   @image_extensions [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".avif", ".heic"]
   @video_extensions [".webm", ".mp4"]
   @processed_extensions @image_extensions ++ @video_extensions
-  @codec_whitelists %{
-    ".avif" => "av1,libdav1d",
-    ".webp" => "webp,libwebp",
-    ".webm" => "vp8,vp9,av1,opus,vorbis",
-    ".mp4" => "h264,av1,libdav1d,aac,opus,mp3"
+  @video_codecs %{".webm" => ~w(vp8 vp9 av1), ".mp4" => ~w(h264 hevc vp9 av1 mpeg4)}
+  @audio_codecs %{".webm" => ~w(opus vorbis), ".mp4" => ~w(aac opus mp3 ac3 eac3)}
+  # ffprobe reports codec IDs, while FFmpeg's whitelist matches decoder names.
+  @decoder_aliases %{
+    "av1" => ~w(libdav1d libaom-av1),
+    "vp8" => ~w(libvpx),
+    "vp9" => ~w(libvpx-vp9),
+    "opus" => ~w(libopus),
+    "vorbis" => ~w(libvorbis),
+    "mp3" => ~w(mp3float)
   }
+  @codec_whitelists Map.new(@video_codecs, fn {ext, video} ->
+                      codecs = video ++ Map.fetch!(@audio_codecs, ext)
+                      decoders = Enum.flat_map(codecs, &[&1 | Map.get(@decoder_aliases, &1, [])])
+                      {ext, Enum.join(decoders, ",")}
+                    end)
+                    |> Map.merge(%{
+                      ".avif" => "av1,libdav1d,libaom-av1",
+                      ".webp" => "webp,libwebp"
+                    })
+
   @spec describe(Plug.Upload.t(), map()) :: {:ok, map()} | {:error, atom()}
   def describe(%Plug.Upload{} = upload, config) do
     Eirinchan.MediaProcessing.run(fn -> do_describe(upload, config) end)
@@ -109,6 +124,7 @@ defmodule Eirinchan.Uploads do
              :inspect,
              Path.extname(normalized_name) |> String.downcase()
            ),
+         :ok <- stage(validate_video_probe(initial_metadata), :video_probe, initial_metadata.ext),
          staged_metadata <- staged_upload_metadata(initial_metadata),
          {:ok, staged_path} <-
            stage(create_staged_upload_path(staged_metadata.ext), :staging, initial_metadata.ext) do
@@ -1355,36 +1371,30 @@ defmodule Eirinchan.Uploads do
   defp validate_video_metadata(data, ext, config),
     do: video_allowed_for_upload?(data, ext, config)
 
-  defp validate_video_format(".webm", format_name, codec)
-       when is_binary(format_name) and codec in ["vp8", "vp9", "av1"] do
-    if String.contains?(format_name, "webm") do
-      :ok
-    else
-      {:error, :invalid_video}
-    end
+  # A failed probe leaves dimensions unset. Do not allow thumbnail generation
+  # to turn an unsupported stream or disallowed soundtrack into an accepted post.
+  defp validate_video_probe(%{ext: ext, image_width: w, image_height: h})
+       when ext in @video_extensions do
+    if is_integer(w) and w > 0 and is_integer(h) and h > 0,
+      do: :ok,
+      else: {:error, :invalid_video}
   end
 
-  defp validate_video_format(".webm", _format_name, _codec), do: {:error, :invalid_video}
+  defp validate_video_probe(_), do: :ok
 
-  defp validate_video_format(".mp4", format_name, codec) do
-    if String.contains?(format_name, "mp4") and codec in ["h264", "av1"] do
-      :ok
-    else
-      {:error, :invalid_video}
-    end
+  defp validate_video_format("." <> container = ext, format_name, codec)
+       when is_binary(format_name) do
+    if container in String.split(format_name, ",") and codec in Map.get(@video_codecs, ext, []),
+      do: :ok,
+      else: {:error, :invalid_video}
   end
 
-  defp validate_video_format(_ext, _format_name, _codec), do: {:error, :invalid_video}
+  defp validate_video_format(_, _, _), do: {:error, :invalid_video}
 
   defp validate_video_audio(data, ext, config) do
     audio_codecs = audio_streams(data) |> Enum.map(&Map.get(&1, "codec_name"))
 
-    allowed_codecs =
-      case ext do
-        ".webm" -> ["opus", "vorbis"]
-        ".mp4" -> ["aac", "opus", "mp3"]
-        _ -> []
-      end
+    allowed_codecs = Map.get(@audio_codecs, ext, [])
 
     cond do
       audio_codecs == [] -> :ok

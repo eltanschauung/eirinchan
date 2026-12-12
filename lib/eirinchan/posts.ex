@@ -87,6 +87,7 @@ defmodule Eirinchan.Posts do
              | :duplicate_file
              | :sample_filename
              | :file_required
+             | :invalid_video
              | :invalid_file_type
              | :mime_exploit
              | :file_too_large
