@@ -94,6 +94,7 @@ alone. Review new Compose files and release notes before changing major versions
 
 Allow space for a backup and a second copy of the database and application state. The previous
 volumes and the saved installation directory remain available after a successful switch.
+Keep Compose settings in `.eirinchan/install.env` and unset conflicting shell variables.
 A failed migration or health check restores the previous selection and restarts the services
 that were running. If Docker or the host itself fails, inspect the printed recovery directory
 and the Compose volumes before restarting. Recover the previous installation directory
@@ -109,8 +110,9 @@ older app against a newer schema as a rollback.
 ./eirinchan restore /private/offsite-staging/board-01 --replace
 ```
 
-The default destination is a new private directory under `.eirinchan-backups/`. A custom
-destination must not exist. Backups briefly stop the app and proxy and resume the prior
+The default destination is a new private directory under `.eirinchan-backups/`. Choose a new
+custom destination outside the checkout or inside that directory. Backups briefly stop
+the app and proxy and resume the prior
 services afterward. Each backup contains a PostgreSQL custom dump, the application volume
 (including uploads, generated pages, logs and `var/settings.json` if present), `install.env`,
 the database password, application secret and optional MaxMind credentials. Caddy manages
