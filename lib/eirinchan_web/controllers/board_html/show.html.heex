@@ -19,6 +19,7 @@
   method="post"
   id="new-thread-form"
   data-post-form
+  data-post-rules={post_rules(@config)}
   data-ajax-action={~p"/api/post"}
   data-max-images={@config.max_images}
   data-remember-stuff

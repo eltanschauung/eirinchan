@@ -97,6 +97,7 @@ defmodule EirinchanWeb.Router do
     get "/login", ManagePageController, :login
     post "/login/browser", ManagePageController, :create_session
     get "/", ManagePageController, :dashboard
+    get "/posting", ManagePageController, :posting
     get "/config/browser", ManagePageController, :config
     patch "/config/browser", ManagePageController, :update_config
     get "/boardlist/browser", ManagePageController, :boardlist
@@ -288,6 +289,7 @@ defmodule EirinchanWeb.Router do
   scope "/api", EirinchanWeb do
     pipe_through :public_json
 
+    post "/post/check", PostController, :check_upload
     post "/post", PostController, :create_json
   end
 

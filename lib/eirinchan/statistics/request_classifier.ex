@@ -10,6 +10,7 @@ defmodule Eirinchan.Statistics.RequestClassifier do
     ["requests.total", response_metric(conn.status), route_metric(conn, action)]
     |> append_action_metrics(action, conn.status, rate_limit)
     |> append_rate_limit_metrics(rate_limit)
+    |> Enum.concat(Eirinchan.Statistics.PostOutcomes.metrics(conn))
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
   end

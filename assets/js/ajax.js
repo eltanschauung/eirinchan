@@ -61,6 +61,75 @@ $(window).ready(function () {
     return form.getAttribute("data-ajax-action") || "/api/post";
   }
 
+  function alertText(result) {
+    var messages = {
+      ipaccess: "Authentication is required before this post can be submitted.",
+      body_required: "This post requires a non-empty comment.",
+      duplicate_post: "A post with the same content was already submitted recently.",
+      duplicate_file: "This attachment is a duplicate of an existing file.",
+      invalid_image: "The image could not be decoded or has an unsupported format.",
+      mime_exploit: "The attachment failed the file content safety check.",
+      invalid_file_type: "This board does not accept the attachment type or its contents do not match its extension.",
+      invalid_user_flag: "One or more flag codes are invalid for this board.",
+      upload_failed: "The server could not process or store the attachment. The post was not created.",
+      media_busy: "The server is currently processing too many attachments.",
+      sample_filename: "An attachment filename contains sample or p0_master. This board requires the original file."
+    };
+    return Object.prototype.hasOwnProperty.call(messages, result.error_code)
+      ? _(messages[result.error_code]) : result.error;
+  }
+
+  function validationError(form, payload, files, reply) {
+    var rules = JSON.parse(form.getAttribute("data-post-rules") || "null");
+    if (!rules) return null;
+    var body = payload.get("body") || "";
+    var embed = (payload.get("embed") || "").trim();
+    if (!(body.trim()) && ((reply ? rules.force_body : rules.force_body_op) || (!files.length && !embed))) {
+      return alertText({error_code: "body_required"});
+    }
+    if (!reply && rules.force_image_op && !files.length && !embed &&
+        !(rules.allow_sticker_op && /^\s*:/m.test(body))) {
+      return _("A new thread on this board requires an attachment.");
+    }
+    if (rules.max_body > 0 && body.length > rules.max_body && window.Intl && Intl.Segmenter &&
+        Array.from(new Intl.Segmenter().segment(body)).length > rules.max_body) {
+      return _("The comment exceeds the character limit of ") + rules.max_body + ".";
+    }
+    if (rules.maximum_lines > 0 && body.split("\n").length > rules.maximum_lines) {
+      return _("The comment exceeds the line limit of ") + rules.maximum_lines + ".";
+    }
+    var flag = (payload.get("user_flag") || "").trim().toLowerCase();
+    var meta = document.querySelector('meta[name="eirinchan:user-flag-allowed-values"]');
+    if (rules.user_flag && flag && meta) {
+      var allowed = JSON.parse(meta.content);
+      var flags = rules.multiple_flags ? flag.split(",") : [flag];
+      if ((rules.multiple_flags && Array.from(flag).length > 300) ||
+          flags.some(function (code) { return code.trim() && !allowed.includes(code.trim()); })) {
+        return alertText({error_code: "invalid_user_flag"});
+      }
+    }
+    var extensions = (!reply && rules.allowed_ext_files_op) || rules.allowed_ext_files;
+    var total = 0;
+    for (var file of files) {
+      var name = file.name.trim().toLowerCase();
+      if (rules.reject_sample_filenames && /sample|p0_master/.test(name)) {
+        return alertText({error_code: "sample_filename"});
+      }
+      if (extensions && !extensions.some(function (ext) {
+        return name.endsWith(ext.toLowerCase()) && name.length > ext.length;
+      })) {
+        return _("File type not allowed. Accepted extensions are ") + extensions.join(", ") + ".";
+      }
+      total += file.size;
+      var split = rules.multiimage_method === "split";
+      if (rules.max_filesize > 0 && (split ? total : file.size) > rules.max_filesize) {
+        return (split ? _("Combined file size exceeds ") : _("An attachment exceeds ")) +
+          rules.max_filesize + _(" bytes.");
+      }
+    }
+    return null;
+  }
+
   function parsedErrorMessage(xhr) {
     if (!xhr) {
       return null;
@@ -68,7 +137,7 @@ $(window).ready(function () {
 
     if (xhr.responseJSON) {
       if (xhr.responseJSON.error) {
-        return xhr.responseJSON.error;
+        return alertText(xhr.responseJSON);
       }
 
       if (
@@ -85,7 +154,7 @@ $(window).ready(function () {
         var parsed = JSON.parse(xhr.responseText);
 
         if (parsed && parsed.error) {
-          return parsed.error;
+          return alertText(parsed);
         }
 
         if (
@@ -280,6 +349,62 @@ $(window).ready(function () {
       payload.set("_csrf_token", currentCsrfToken());
       payload.set("post", submitLabel);
 
+      var files = [];
+      payload.forEach(function (value) {
+        if (value instanceof File && value.name) files.push(value);
+      });
+
+      var feedback = /^\/feedback(?:\s|$)/.test(payload.get("body") || "");
+      var problem = !feedback && validationError(form, payload, files, isReply);
+      if (problem) {
+        resetFormState();
+        alert(problem);
+        return;
+      }
+      if (!files.length || feedback) {
+        sendPost(payload, firstAttempt, false);
+        return;
+      }
+
+      // Only send the policy inputs. Keep the original FormData for the approved upload.
+      $.ajax({
+        url: "/api/post/check",
+        type: "POST",
+        dataType: "json",
+        timeout: 15000,
+        headers: {"X-CSRF-Token": currentCsrfToken(), Accept: "application/json"},
+        data: {
+          board: payload.get("board"),
+          user_flag: payload.get("user_flag") || "",
+          multi_op: !isReply && files.length > 1,
+          image: files.some(function (file) {
+            return /^image\//i.test(file.type) || /\.(png|jpe?g|gif|webp|bmp|avif|heic|heif|jxl)$/i.test(file.name);
+          })
+        },
+        success: function (result) {
+          if (result && result.allowed === true) {
+            sendPost(payload, firstAttempt, true);
+          } else {
+            alert(_("Could not verify upload eligibility. No files were sent."));
+            resetFormState();
+          }
+        },
+        error: function (xhr) {
+          var message = parsedErrorMessage(xhr);
+          if (firstAttempt && isCsrfFailure(xhr, message)) {
+            refreshCsrfToken().done(function () { submitAjax(false); }).fail(function () {
+              alert(_("Your tab is out of date. No files were sent."));
+              resetFormState();
+            });
+            return;
+          }
+          alert(message || _("Could not verify upload eligibility. No files were sent."));
+          resetFormState();
+        }
+      });
+    }
+
+    function sendPost(payload, firstAttempt, uploading) {
       $(document).trigger("ajax_before_post", [payload, form]);
 
       $.ajax(
@@ -306,10 +431,10 @@ $(window).ready(function () {
           },
           success: function (response) {
             if (response.error) {
-              if (response.banned) {
+              if (response.banned && !uploading) {
                 fallbackToBrowserSubmit();
               } else {
-                alert(response.error);
+                alert(alertText(response));
                 resetFormState();
               }
 
@@ -455,12 +580,10 @@ $(window).ready(function () {
             });
           },
           error: function (xhr) {
-            console.log(xhr);
-
             var message = parsedErrorMessage(xhr);
             var csrfFailure = isCsrfFailure(xhr, message);
 
-            if (xhr && xhr.responseJSON && xhr.responseJSON.banned) {
+            if (!uploading && xhr && xhr.responseJSON && xhr.responseJSON.banned) {
               fallbackToBrowserSubmit();
               return;
             }
@@ -482,6 +605,10 @@ $(window).ready(function () {
               alert(message);
             } else if (csrfFailure) {
               alert(_("Your tab is out of date. Refresh the page and try again."));
+            } else if (xhr && xhr.status === 413) {
+              alert(_("The upload exceeds the server request size limit."));
+            } else if (xhr && xhr.status === 429) {
+              alert(_("The posting rate limit has been reached."));
             } else if (xhr && xhr.status >= 400 && xhr.status < 500) {
               alert(_("Your post was rejected by the server. Refresh and try again."));
             } else if (xhr && xhr.status >= 500) {
@@ -507,9 +634,9 @@ $(window).ready(function () {
       );
     }
 
-    submitAjax(true);
     $submitInputs.val(_("Posting..."));
     $submitInputs.attr("disabled", true);
+    submitAjax(true);
     return false;
   });
 });

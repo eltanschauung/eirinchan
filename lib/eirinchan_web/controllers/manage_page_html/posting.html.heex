@@ -1,0 +1,53 @@
+<header>
+  <h1>Posting outcomes</h1>
+  <p><a href={~p"/manage"}>Manage</a></p>
+</header>
+<p :if={!@enabled}>Statistics collection is disabled.</p>
+<p>
+  Today and the previous 30 days in UTC. Only days with recorded activity appear.
+  The rejection rate includes failed submissions and excludes uploads blocked before submission.
+  Browser validation alerts are local and aren't counted.
+</p>
+<p :if={@report.days == []}>No posting outcomes have been recorded for this period.</p>
+<table :if={@report.days != []} class="mod">
+  <thead>
+    <tr>
+      <th>Day</th><th>Accepted</th><th>Rejected</th><th>Rejection rate</th><th>
+        Blocked before upload
+      </th>
+    </tr>
+  </thead>
+  <tbody>
+    <%= for {date, row} <- [{"Total", @report.total} | @report.days] do %>
+      <tr>
+        <th scope="row">{date}</th><td>{row.accepted}</td><td>{row.rejected}</td>
+        <td>{row.rate}</td><td>{row.blocked}</td>
+      </tr>
+      <tr>
+        <td colspan="5">
+          <details>
+            <summary>Breakdown for {date}</summary>
+            <table>
+              <thead>
+                <tr>
+                  <th>Stage</th><th>Outcome</th><th>HTTP status</th><th>Attachment</th><th>
+                    Count
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={{{phase, reason, status, kind}, count} <- row.breakdown}>
+                  <td>{if phase == "check", do: "Eligibility", else: "Submission"}</td>
+                  <td>{reason}</td><td>{status}</td><td>
+                    {if kind == "attachment", do: "Yes", else: "No"}
+                  </td>
+                  <td>{count}</td>
+                </tr>
+              </tbody>
+            </table>
+          </details>
+        </td>
+      </tr>
+    <% end %>
+  </tbody>
+</table>

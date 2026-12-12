@@ -4,6 +4,23 @@ defmodule Eirinchan.UploadsTest do
   alias Eirinchan.Uploads
   import Eirinchan.UploadsFixtures, only: [raw_upload_fixture: 2]
 
+  test "preflight failure diagnostics do not include filenames or file contents" do
+    upload = raw_upload_fixture("private-filename.png", "not an image")
+    on_exit(fn -> File.rm(upload.path) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, :mime_exploit} =
+                 Uploads.prepare(upload, %{allowed_ext_files: [".png"]})
+      end)
+
+    assert log =~ ~s("event":"upload.failed")
+    assert log =~ ~s("stage":"preflight")
+    assert log =~ ~s("format":".png")
+    refute log =~ "private-filename"
+    refute log =~ "not an image"
+  end
+
   test "describe preserves spaces in original display filenames" do
     upload = raw_upload_fixture("two words.txt", "hello")
     on_exit(fn -> File.rm(upload.path) end)
@@ -75,6 +92,36 @@ defmodule Eirinchan.UploadsTest do
     assert {:error, :invalid_file_type} = Uploads.preflight_upload(upload, config)
   end
 
+  test "common MP4 and WebM codecs retain container, audio and duration restrictions" do
+    for {ext, format, videos, audio} <- [
+          {".mp4", "mov,mp4", ~w(h264 hevc mpeg4 vp9 av1), ~w(aac mp3 opus ac3 eac3)},
+          {".webm", "matroska,webm", ~w(vp8 vp9 av1), ~w(opus vorbis)}
+        ],
+        video <- videos,
+        sound <- audio do
+      data = %{
+        "format" => %{"format_name" => format, "duration" => "8.0"},
+        "streams" => [
+          %{"codec_type" => "video", "codec_name" => video},
+          %{"codec_type" => "audio", "codec_name" => sound}
+        ]
+      }
+
+      config = %{webm: %{allow_audio: true, max_length: 10}}
+      assert :ok = Uploads.video_allowed_for_upload?(data, ext, config)
+
+      for restricted <- [
+            put_in(config.webm.allow_audio, false),
+            put_in(config.webm.max_length, 5)
+          ] do
+        assert {:error, :invalid_video} = Uploads.video_allowed_for_upload?(data, ext, restricted)
+      end
+
+      wrong = if ext == ".mp4", do: ".webm", else: ".mp4"
+      assert {:error, :invalid_video} = Uploads.video_allowed_for_upload?(data, wrong, config)
+    end
+  end
+
   test "video upload validation accepts av1 webm streams" do
     assert :ok ==
              Uploads.video_allowed_for_upload?(
@@ -142,7 +189,12 @@ defmodule Eirinchan.UploadsTest do
                %{
                  "format" => %{"format_name" => "mov,mp4", "duration" => "5.0"},
                  "streams" => [
-                   %{"codec_type" => "video", "codec_name" => "h264", "width" => 640, "height" => 480},
+                   %{
+                     "codec_type" => "video",
+                     "codec_name" => "h264",
+                     "width" => 640,
+                     "height" => 480
+                   },
                    %{"codec_type" => "audio", "codec_name" => "flac"}
                  ]
                },
