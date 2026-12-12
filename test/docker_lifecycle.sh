@@ -51,7 +51,7 @@ verify() {
   app 'test "$(cat tmp/build/upload.fixture)" = example && test -s var/settings.json'
   app 'sha256sum var/settings.json' | cmp - "$work/settings.hash"
   sha256sum --check --status "$work/secrets.hash"
-  compose run --rm --no-deps -T app /app/bin/admin-exists
+  [[ "$(sql "select count(*) from mod_users where username='tester' and role='admin'")" = 1 ]]
 }
 sql "create table lifecycle_probe (value text); insert into lifecycle_probe values ('original')"
 app 'echo example >tmp/build/upload.fixture; if ! test -s var/settings.json; then echo "{}" >var/settings.json; fi'
