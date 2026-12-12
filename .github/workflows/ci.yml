@@ -92,3 +92,27 @@ jobs:
 
       - name: Run test suite
         run: mix test
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check out the previous distribution
+        if: matrix.scenario == 'upgrade'
+        uses: actions/checkout@v7
+        with:
+          ref: v2.4.5
+          path: previous
+          persist-credentials: false
+      - name: Exercise the Docker installer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pexpect
+          bash test/docker_lifecycle.sh "${{ matrix.scenario }}"
