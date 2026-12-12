@@ -34,8 +34,8 @@ The supported production installation uses Docker Compose. Before starting:
 Then run:
 
 ```sh
-git clone https://github.com/eltanschauung/eirinchan-devel.git
-cd eirinchan-devel
+git clone https://github.com/eltanschauung/eirinchan.git
+cd eirinchan
 ./eirinchan install
 ```
 
