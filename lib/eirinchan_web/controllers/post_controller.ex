@@ -940,6 +940,7 @@ defmodule EirinchanWeb.PostController do
   defp error_status(:sample_filename), do: :unprocessable_entity
   defp error_status(:body_required), do: :unprocessable_entity
   defp error_status(:file_required), do: :unprocessable_entity
+  defp error_status(:invalid_video), do: :unprocessable_entity
   defp error_status(:invalid_file_type), do: :unprocessable_entity
   defp error_status(:mime_exploit), do: :unprocessable_entity
   defp error_status(:file_too_large), do: :unprocessable_entity
@@ -1037,6 +1038,9 @@ defmodule EirinchanWeb.PostController do
       config.error.file_required
     end
   end
+
+  defp error_message(:invalid_video, _config),
+    do: "Video could not be read or does not meet the codec, audio or duration requirements."
 
   defp error_message(:invalid_file_type, config), do: config.error.filetype
   defp error_message(:mime_exploit, config), do: config.error.mime_exploit

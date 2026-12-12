@@ -10,7 +10,7 @@ defmodule Eirinchan.Statistics.PostOutcomes do
     dnsbl antispam poll_rate_limited invalid_poll multiple_polls poll_identity_required
     too_many_threads toomanylinks toomanycites toomanycross invalid_embed body_too_long
     name_too_long email_too_long subject_too_long embed_too_long password_too_long
-    too_many_lines invalid_user_flag reply_hard_limit image_hard_limit invalid_image
+    too_many_lines invalid_user_flag reply_hard_limit image_hard_limit invalid_video invalid_image
     image_too_large duplicate_post duplicate_thread duplicate_file sample_filename
     body_required file_required invalid_file_type mime_exploit file_too_large upload_failed
     media_busy changeset other)a
