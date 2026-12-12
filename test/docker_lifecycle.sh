@@ -8,12 +8,13 @@ export BUILDKIT_PROGRESS=plain
 work=$(mktemp -d)
 project="$work/site"
 mkdir "$project"
-git archive HEAD | tar -xf - -C "$project"
 if [[ "$1" == upgrade ]]; then
   git -C previous archive HEAD | tar -xf - -C "$project"
   # 2.4.5 used mix run, which reads production secrets during docker build.
   # Change only this build invocation. Keep its app, migrations and installer intact.
   sed -i 's|RUN mix run --no-start priv/scripts/|RUN elixir -pa _build/prod/lib/jason/ebin priv/scripts/|' "$project/Dockerfile"
+else
+  git archive HEAD | tar -xf - -C "$project"
 fi
 cd "$project"
 
@@ -59,7 +60,11 @@ sha256sum .eirinchan/secrets/* >"$work/secrets.hash"
 
 if [[ "$1" == upgrade ]]; then
   before=$(sql 'select count(*) from schema_migrations')
+  mv "$project" "$work/old"
+  mkdir "$project"
   git -C "$GITHUB_WORKSPACE" archive HEAD | tar -xf - -C "$project"
+  mv "$work/old/.eirinchan" "$project/"
+  cd "$project"
   ./eirinchan update --build
   [[ "$(sql 'select count(*) from schema_migrations')" -gt "$before" ]]
   verify
