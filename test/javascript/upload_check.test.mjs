@@ -51,3 +51,11 @@ test("only approval dispatches the exact checked files, including mixed batches"
   assert.equal(requests[1].url, "/api/post");
   assert.deepEqual(requests[1].data.getAll("files[]").map(f => f.name).join(","), "a.webm,b.PNG");
 });
+
+test("authentication uses a plain alert without HTML or extra actions", async t => {
+  const {form, requests, alerts} = await setup(t);
+  form.trigger("submit");
+  requests[0].error({status:403, responseJSON:{error_code:"ipaccess", error:"<a>auth</a>"}});
+  assert.deepEqual(alerts, ["Authentication is required before this post can be submitted."]);
+  assert.equal(requests.length, 1);
+});

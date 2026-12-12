@@ -61,6 +61,24 @@ $(window).ready(function () {
     return form.getAttribute("data-ajax-action") || "/api/post";
   }
 
+  function alertText(result) {
+    var messages = {
+      ipaccess: "Authentication is required before this post can be submitted.",
+      body_required: "This post requires a non-empty comment.",
+      duplicate_post: "A post with the same content was already submitted recently.",
+      duplicate_file: "This attachment is a duplicate of an existing file.",
+      invalid_image: "The image could not be decoded or has an unsupported format.",
+      mime_exploit: "The attachment failed the file content safety check.",
+      invalid_file_type: "This board does not accept the attachment type or its contents do not match its extension.",
+      invalid_user_flag: "One or more flag codes are invalid for this board.",
+      upload_failed: "The server could not process or store the attachment. The post was not created.",
+      media_busy: "The server is currently processing too many attachments.",
+      sample_filename: "An attachment filename contains sample or p0_master. This board requires the original file."
+    };
+    return Object.prototype.hasOwnProperty.call(messages, result.error_code)
+      ? _(messages[result.error_code]) : result.error;
+  }
+
   function parsedErrorMessage(xhr) {
     if (!xhr) {
       return null;
@@ -68,7 +86,7 @@ $(window).ready(function () {
 
     if (xhr.responseJSON) {
       if (xhr.responseJSON.error) {
-        return xhr.responseJSON.error;
+        return alertText(xhr.responseJSON);
       }
 
       if (
@@ -85,7 +103,7 @@ $(window).ready(function () {
         var parsed = JSON.parse(xhr.responseText);
 
         if (parsed && parsed.error) {
-          return parsed.error;
+          return alertText(parsed);
         }
 
         if (
@@ -358,7 +376,7 @@ $(window).ready(function () {
               if (response.banned && !uploading) {
                 fallbackToBrowserSubmit();
               } else {
-                alert(response.error);
+                alert(alertText(response));
                 resetFormState();
               }
 
@@ -529,6 +547,10 @@ $(window).ready(function () {
               alert(message);
             } else if (csrfFailure) {
               alert(_("Your tab is out of date. Refresh the page and try again."));
+            } else if (xhr && xhr.status === 413) {
+              alert(_("The upload exceeds the server request size limit."));
+            } else if (xhr && xhr.status === 429) {
+              alert(_("The posting rate limit has been reached."));
             } else if (xhr && xhr.status >= 400 && xhr.status < 500) {
               alert(_("Your post was rejected by the server. Refresh and try again."));
             } else if (xhr && xhr.status >= 500) {
