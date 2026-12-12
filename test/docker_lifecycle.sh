@@ -4,12 +4,16 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" = true && "${RUNNER_ENVIRONMENT:-}" = github-hosted ]]
 [[ -z "$(docker ps -aq --filter label=com.docker.compose.project=eirinchan)" ]]
 [[ -z "$(docker volume ls -q --filter label=com.docker.compose.project=eirinchan)" ]]
+export BUILDKIT_PROGRESS=plain
 work=$(mktemp -d)
 project="$work/site"
 mkdir "$project"
 git archive HEAD | tar -xf - -C "$project"
 if [[ "$1" == upgrade ]]; then
   git -C previous archive HEAD | tar -xf - -C "$project"
+  # 2.4.5 used mix run, which reads production secrets during docker build.
+  # Change only this build invocation. Keep its app, migrations and installer intact.
+  sed -i 's|RUN mix run --no-start priv/scripts/|RUN elixir -pa _build/prod/lib/jason/ebin priv/scripts/|' "$project/Dockerfile"
 fi
 cd "$project"
 
