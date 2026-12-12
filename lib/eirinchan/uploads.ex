@@ -3,6 +3,8 @@ defmodule Eirinchan.Uploads do
   Minimal single-file upload storage backed by the board build directory.
   """
 
+  require Logger
+
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.Command
   alias Eirinchan.Posts.Post
@@ -50,8 +52,20 @@ defmodule Eirinchan.Uploads do
 
   @spec prepare(Plug.Upload.t(), map(), keyword()) :: {:ok, map()} | {:error, atom()}
   def prepare(%Plug.Upload{} = upload, config, opts \\ []) do
-    with :ok <- preflight_upload(upload, config, Keyword.get(opts, :op?, false)) do
-      Eirinchan.MediaProcessing.run(fn -> do_prepare(upload, config, opts) end,
+    ext = upload.filename |> Path.extname() |> String.downcase()
+    request_id = Logger.metadata()[:request_id]
+
+    with :ok <-
+           stage(
+             preflight_upload(upload, config, Keyword.get(opts, :op?, false)),
+             :preflight,
+             ext
+           ) do
+      Eirinchan.MediaProcessing.run(
+        fn ->
+          Logger.metadata(request_id: request_id)
+          do_prepare(upload, config, opts)
+        end,
         cleanup: fn
           {:ok, metadata} -> cleanup_prepared(metadata)
           _ -> :ok
@@ -60,23 +74,74 @@ defmodule Eirinchan.Uploads do
     end
   end
 
+  # Only report bounded categories. Never include paths, command output or image bytes.
+  defp stage({:error, reason} = result, stage, ext) do
+    format = if ext in @processed_extensions, do: ext, else: "other"
+    cause = if is_atom(reason), do: reason, else: :unknown
+
+    Logger.warning(fn ->
+      "event " <>
+        Jason.encode!(%{
+          event: "upload.failed",
+          stage: stage,
+          format: format,
+          cause: cause,
+          request_id: Logger.metadata()[:request_id]
+        })
+    end)
+
+    if stage in [:staging, :thumbnail_staging, :copy, :store, :store_thumbnail],
+      do: {:error, :upload_failed},
+      else: result
+  end
+
+  defp stage(result, _, _), do: result
+
   defp do_prepare(upload, config, opts) do
     op? = Keyword.get(opts, :op?, false)
     spoiler? = Keyword.get(opts, :spoiler?, false)
     normalized_name = normalized_input_filename(upload.filename)
 
     with :ok <- preflight_upload(upload, config, op?),
-         {:ok, initial_metadata} <- describe_without_normalizing(upload, normalized_name, config),
+         {:ok, initial_metadata} <-
+           stage(
+             describe_without_normalizing(upload, normalized_name, config),
+             :inspect,
+             Path.extname(normalized_name) |> String.downcase()
+           ),
          staged_metadata <- staged_upload_metadata(initial_metadata),
-         {:ok, staged_path} <- create_staged_upload_path(staged_metadata.ext) do
-      with :ok <- write_staged_upload(upload.path, staged_path, config, initial_metadata),
-           :ok <- normalize_stored_upload(staged_path, config, staged_metadata),
+         {:ok, staged_path} <-
+           stage(create_staged_upload_path(staged_metadata.ext), :staging, initial_metadata.ext) do
+      with :ok <-
+             stage(
+               write_staged_upload(upload.path, staged_path, config, initial_metadata),
+               if(png_conversion_upload?(initial_metadata), do: :decode, else: :copy),
+               initial_metadata.ext
+             ),
+           :ok <-
+             stage(
+               normalize_stored_upload(staged_path, config, staged_metadata),
+               :normalize,
+               initial_metadata.ext
+             ),
            {:ok, prepared_metadata} <-
-             refresh_stored_metadata(staged_path, staged_metadata, config),
+             stage(
+               refresh_stored_metadata(staged_path, staged_metadata, config),
+               :metadata,
+               initial_metadata.ext
+             ),
            prepared_metadata <- Map.put(prepared_metadata, :spoiler, spoiler?),
            {:ok, staged_thumb_path} <-
-             create_staged_thumbnail_path(thumbnail_extension(prepared_metadata, config)) do
-        case generate_thumbnail(staged_path, staged_thumb_path, config, prepared_metadata, op?) do
+             stage(
+               create_staged_thumbnail_path(thumbnail_extension(prepared_metadata, config)),
+               :thumbnail_staging,
+               initial_metadata.ext
+             ) do
+        case stage(
+               generate_thumbnail(staged_path, staged_thumb_path, config, prepared_metadata, op?),
+               :thumbnail,
+               initial_metadata.ext
+             ) do
           :ok ->
             {:ok,
              prepared_metadata
@@ -226,34 +291,35 @@ defmodule Eirinchan.Uploads do
     thumb_name = "#{base_name}s#{thumb_ext}"
     thumb_destination = Path.join([board_root(), board.uri, config.dir.thumb, thumb_name])
 
-    destination
-    |> Path.dirname()
-    |> File.mkdir_p!()
+    with :ok <- stage(File.mkdir_p(Path.dirname(destination)), :store, metadata.ext),
+         :ok <-
+           stage(File.mkdir_p(Path.dirname(thumb_destination)), :store_thumbnail, metadata.ext),
+         :ok <-
+           stage(
+             move_to_destination(Map.get(metadata, :staged_path), destination),
+             :store,
+             metadata.ext
+           ) do
+      with :ok <-
+             stage(
+               move_to_destination(Map.get(metadata, :staged_thumb_path), thumb_destination),
+               :store_thumbnail,
+               metadata.ext
+             ) do
+        source_upload_path = Map.get(metadata, :source_upload_path)
+        if is_binary(source_upload_path), do: File.rm(source_upload_path)
 
-    thumb_destination
-    |> Path.dirname()
-    |> File.mkdir_p!()
-
-    case move_to_destination(Map.get(metadata, :staged_path), destination) do
-      :ok ->
-        with :ok <- move_to_destination(Map.get(metadata, :staged_thumb_path), thumb_destination) do
-          source_upload_path = Map.get(metadata, :source_upload_path)
-          if is_binary(source_upload_path), do: File.rm(source_upload_path)
-
-          {:ok,
-           Map.merge(drop_prepared_paths(metadata), %{
-             file_path: "/#{board.uri}/#{config.dir.img}#{storage_name}",
-             thumb_path: "/#{board.uri}/#{config.dir.thumb}#{thumb_name}"
-           })}
-        else
-          {:error, reason} ->
-            _ = File.rm(destination)
-            _ = File.rm(thumb_destination)
-            {:error, reason}
-        end
-
-      {:error, _reason} ->
-        {:error, :upload_failed}
+        {:ok,
+         Map.merge(drop_prepared_paths(metadata), %{
+           file_path: "/#{board.uri}/#{config.dir.img}#{storage_name}",
+           thumb_path: "/#{board.uri}/#{config.dir.thumb}#{thumb_name}"
+         })}
+      else
+        {:error, reason} ->
+          _ = File.rm(destination)
+          _ = File.rm(thumb_destination)
+          {:error, reason}
+      end
     end
   end
 
@@ -724,21 +790,13 @@ defmodule Eirinchan.Uploads do
   defp create_staged_upload_path(ext) do
     path = Path.join(staging_root(), "upload-#{System.unique_integer([:positive])}#{ext}")
 
-    path
-    |> Path.dirname()
-    |> File.mkdir_p!()
-
-    {:ok, path}
+    with :ok <- File.mkdir_p(Path.dirname(path)), do: {:ok, path}
   end
 
   defp create_staged_thumbnail_path(ext) do
     path = Path.join(staging_root(), "thumb-#{System.unique_integer([:positive])}#{ext}")
 
-    path
-    |> Path.dirname()
-    |> File.mkdir_p!()
-
-    {:ok, path}
+    with :ok <- File.mkdir_p(Path.dirname(path)), do: {:ok, path}
   end
 
   defp staging_root do

@@ -1102,7 +1102,7 @@ defmodule EirinchanWeb.PostControllerTest do
     assert %{"error" => "File or sticker required."} = json_response(missing_file, 422)
   end
 
-  test "invalid image failures log decoder diagnostics and quarantine the upload", %{conn: conn} do
+  test "invalid image failures log bounded diagnostics without filenames or image bytes", %{conn: conn} do
     board = board_fixture(%{config_overrides: %{force_image_op: true}})
 
     unique_name = "diag-#{System.unique_integer([:positive])}.png"
@@ -1133,24 +1133,13 @@ defmodule EirinchanWeb.PostControllerTest do
     refute Map.has_key?(metadata, "query_string")
     refute Map.has_key?(metadata, "remote_ip")
 
-    assert metadata["uploads"] == [
-             %{
-               "filename" => unique_name,
-               "content_type" => "image/png",
-               "size" => 15
-             }
-           ]
-
-    assert diagnostic["filename"] == unique_name
-    assert diagnostic["content_type"] == "image/png"
-
-    assert diagnostic["magic_bytes_hex"] ==
-             Base.encode16(<<0x89, "PNG\r\n", 0x1A, "\ncorrupt">>, case: :lower)
-
-    assert diagnostic["detected_mime"] == "application/octet-stream"
-    assert diagnostic["identify"]["available"] == true
-    assert diagnostic["identify"]["exit_status"] != 0
-    assert diagnostic["quarantined_to"] == nil
+    assert metadata["uploads"] == [%{"format" => ".png", "size" => 15}]
+    assert diagnostic["index"] == 1
+    assert diagnostic["format"] == ".png"
+    assert diagnostic["decoder_status"] != 0
+    assert diagnostic["quarantined"] == false
+    refute Jason.encode!(metadata) =~ unique_name
+    refute Map.has_key?(diagnostic, "magic_bytes_hex")
   end
 
   test "posting enforces image dimension limits", %{conn: conn} do

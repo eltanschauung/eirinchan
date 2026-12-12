@@ -1227,8 +1227,7 @@ defmodule EirinchanWeb.PostController do
       end
 
     %{
-      filename: upload.filename,
-      content_type: upload.content_type,
+      format: upload_format(upload),
       size: stat && stat.size
     }
   end
@@ -1266,68 +1265,31 @@ defmodule EirinchanWeb.PostController do
 
   defp collect_uploaded_files(_value, _path), do: []
 
-  defp describe_invalid_image_upload(field_path, %Plug.Upload{} = upload, request_id, index) do
-    file_size =
-      case File.stat(upload.path) do
-        {:ok, stat} -> stat.size
-        _ -> nil
+  defp upload_format(upload) do
+    ext = upload.filename |> Path.extname() |> String.downcase()
+
+    if Eirinchan.Uploads.image_extension?(ext) or Eirinchan.Uploads.video_extension?(ext),
+      do: ext,
+      else: "other"
+  end
+
+  defp describe_invalid_image_upload(_field_path, upload, request_id, index) do
+    # Keep the decoder status, never its output (which can contain private paths).
+    status =
+      case Command.run("identify", ["-ping", "-format", "%m", upload.path <> "[0]"],
+             stderr_to_stdout: true
+           ) do
+        {_, status} -> status
       end
 
     %{
-      field: field_path,
-      filename: upload.filename,
-      content_type: upload.content_type,
-      ext: upload.filename |> Path.extname() |> String.downcase(),
-      file_size: file_size,
-      magic_bytes_hex: read_magic_bytes_hex(upload.path),
-      detected_mime: detect_mime_type(upload.path),
-      identify: identify_upload(upload.path),
-      quarantined_to: quarantine_invalid_upload(upload, request_id, index)
+      index: index,
+      format: upload_format(upload),
+      decoder_status: status,
+      quarantined: is_binary(quarantine_invalid_upload(upload, request_id, index))
     }
-  end
-
-  defp read_magic_bytes_hex(path) do
-    case File.read(path) do
-      {:ok, binary} ->
-        binary
-        |> binary_part(0, min(byte_size(binary), 16))
-        |> Base.encode16(case: :lower)
-
-      _ ->
-        nil
-    end
-  end
-
-  defp detect_mime_type(path) do
-    case System.find_executable("file") do
-      nil ->
-        nil
-
-      _file_cmd ->
-        case Command.run("file", ["--brief", "--mime-type", path], stderr_to_stdout: true) do
-          {output, 0} -> String.trim(output)
-          {output, status} -> "error(#{status}): " <> truncate_log_value(output)
-        end
-    end
-  end
-
-  defp identify_upload(path) do
-    case System.find_executable("identify") do
-      nil ->
-        %{available: false}
-
-      _identify_cmd ->
-        {output, status} = Command.run("identify", [path], stderr_to_stdout: true)
-
-        %{
-          available: true,
-          exit_status: status,
-          output: truncate_log_value(output)
-        }
-    end
   rescue
-    error ->
-      %{available: true, exit_status: nil, output: Exception.message(error)}
+    _ -> %{index: index, decoder_status: :unavailable}
   end
 
   defp quarantine_invalid_upload(%Plug.Upload{} = upload, request_id, index) do
@@ -1365,14 +1327,4 @@ defmodule EirinchanWeb.PostController do
       sanitized -> sanitized
     end
   end
-
-  defp truncate_log_value(value) when is_binary(value) do
-    if byte_size(value) > 1_000 do
-      binary_part(value, 0, 1_000) <> "...[truncated]"
-    else
-      value
-    end
-  end
-
-  defp truncate_log_value(value), do: inspect(value)
 end
