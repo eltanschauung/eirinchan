@@ -1,6 +1,8 @@
 .git
 .github
 .eirinchan
+.eirinchan-backups/
+.eirinchan.lock
 _build
 cover
 deps
@@ -13,3 +15,9 @@ erl_crash.dump
 *.bundle
 *.ez
 eirinchan-*.tar
+.eirinchan.new.*
+.incomplete-*
+**/application.tar
+**/database.dump
+**/secrets
+**/install.env
