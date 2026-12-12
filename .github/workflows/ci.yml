@@ -39,6 +39,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check installer and maintenance tools
+        run: |
+          bash -n eirinchan
+          bash -n test/docker_lifecycle.sh
+          python3 -B test/docker_maintenance_test.py
+
       - name: Install Erlang and Elixir
         uses: erlef/setup-beam@v1.24.1
         with:

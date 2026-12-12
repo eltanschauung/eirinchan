@@ -411,6 +411,9 @@ doctor() {
   compose ps
 }
 
+# Keep the image paired with its migrated volumes across invocations.
+unset EIRINCHAN_IMAGE EIRINCHAN_VOLUME_SUFFIX
+
 command="${1:-help}"
 
 # Mutating commands must never run concurrently on one installation.
@@ -419,9 +422,6 @@ case "$command" in
     require_command flock
     exec 9>"$ROOT/.eirinchan.lock"
     flock -n 9 || die "another installer command is running"
-    for name in COMPOSE_PROJECT_NAME EIRINCHAN_IMAGE EIRINCHAN_VOLUME_SUFFIX; do
-      unset "$name"
-    done
     ;;
 esac
 
