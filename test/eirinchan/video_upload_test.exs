@@ -14,8 +14,16 @@ defmodule Eirinchan.VideoUploadTest do
         {"webm", "libvpx-vp9", "libopus"},
         {"webm", "libaom-av1", "libopus"}
       ] do
-    @tag :tmp_dir
-    test "prepares #{ext} with #{encoder} and #{audio}", %{tmp_dir: dir} do
+    test "prepares #{ext} with #{encoder} and #{audio}" do
+      dir =
+        Path.join(
+          System.tmp_dir!(),
+          "eirinchan-video-" <> Base.url_encode64(:crypto.strong_rand_bytes(16))
+        )
+
+      File.mkdir!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+
       name = "clip." <> unquote(ext)
       path = Path.join(dir, name)
       encoder = unquote(encoder)
