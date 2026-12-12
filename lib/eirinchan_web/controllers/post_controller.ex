@@ -17,6 +17,7 @@ defmodule EirinchanWeb.PostController do
   alias Eirinchan.Posts.RequestGuards
   alias Eirinchan.Reports
   alias Eirinchan.Statistics
+  alias Eirinchan.Statistics.PostOutcomes
   alias Eirinchan.ThreadWatcher
   alias Eirinchan.ThreadPaths
   alias EirinchanWeb.Announcements
@@ -61,6 +62,7 @@ defmodule EirinchanWeb.PostController do
     else
       {:error, reason} ->
         conn
+        |> PostOutcomes.mark(:check, reason, true)
         |> put_status(error_status(reason))
         |> json(%{error_code: reason, error: error_message(reason, config)})
     end
@@ -204,7 +206,24 @@ defmodule EirinchanWeb.PostController do
         end
 
       :post ->
-        case Posts.create_public_post(board, params, config: config, request: request) do
+        result = Posts.create_public_post(board, params, config: config, request: request)
+
+        outcome =
+          case result do
+            {:ok, _, _} -> :accepted
+            {:error, %Ecto.Changeset{}} -> :changeset
+            {:error, reason} -> reason
+          end
+
+        conn =
+          PostOutcomes.mark(
+            conn,
+            :post,
+            outcome,
+            Eirinchan.Posts.UploadPreparation.has_upload?(params)
+          )
+
+        case result do
           {:ok, post, meta} ->
             respond_created(conn, board, post, params, meta)
 

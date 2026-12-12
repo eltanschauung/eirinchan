@@ -430,6 +430,22 @@ defmodule EirinchanWeb.ManagePageController do
     end
   end
 
+  def posting(conn, _params) do
+    with {:ok, moderator} <- ensure_admin(conn) do
+      render(conn, :posting,
+        moderator: moderator,
+        enabled: Eirinchan.Statistics.enabled?(),
+        report: Eirinchan.Statistics.PostOutcomes.monthly()
+      )
+    else
+      {:error, :unauthorized} ->
+        redirect(conn, to: ~p"/manage/login")
+
+      {:error, :forbidden} ->
+        render_dashboard_error(conn, "Administrator access required.", %{}, :forbidden)
+    end
+  end
+
   def config(conn, _params) do
     with {:ok, moderator} <- ensure_admin(conn) do
       render(conn, :config,
