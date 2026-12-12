@@ -22,7 +22,7 @@ for (const reply of [false, true]) test(`feedback success in a ${reply ? "reply"
   w.EirinchanFrontend = {dispatchAjaxAfterPostSuccess: data => after.push(data), dispatchNewPost: node => newPosts.push(node)};
   w.jQuery.ajax = options => { requests.push(options); return {}; };
   w.eval(ajax);
-  await new Promise(resolve => w.setTimeout(resolve, 10));
+  await new Promise(resolve => w.jQuery(resolve));
   const form = w.document.querySelector("form");
   form.querySelector("textarea").addEventListener("input", () => inputs.push(true));
   w.jQuery(form).trigger("submit");
