@@ -12,7 +12,7 @@ defmodule EirinchanWeb.PostControllerTest do
 
   test "upload checks enforce CSRF and board access without submitting a post", %{conn: conn} do
     board = board_fixture(%{config_overrides: %{board_locked: true}})
-    params = %{"board" => board.uri, "image" => "true"}
+    params = %{"board" => board.uri, "image_count" => "1"}
     assert %{"csrf" => true} = conn |> post("/api/post/check", params) |> json_response(403)
 
     csrf = get(conn, "/csrf-token")
@@ -27,6 +27,54 @@ defmodule EirinchanWeb.PostControllerTest do
     assert %{"error_code" => "board_locked"} = json_response(result, 403)
     assert ["private, no-store"] = get_resp_header(result, "cache-control")
     refute Repo.exists?(from p in Post, where: p.board_id == ^board.id)
+  end
+
+  test "image age restrictions apply before transfer but do not block video", %{conn: conn} do
+    board = board_fixture(%{config_overrides: %{ipaccess_time: 3}})
+
+    for {images, status, expected} <- [
+          {"1", 403, %{"error_code" => "ipaccess_time"}},
+          {"0", 200, %{"allowed" => true}}
+        ] do
+      csrf = get(conn, "/csrf-token")
+      token = json_response(csrf, 200)["csrf_token"]
+
+      response =
+        csrf
+        |> recycle()
+        |> put_req_header("x-csrf-token", token)
+        |> post("/api/post/check", %{"board" => board.uri, "image_count" => images})
+        |> json_response(status)
+
+      assert Map.take(response, Map.keys(expected)) == expected
+    end
+  end
+
+  test "upload checks reject missing, full and locked reply targets", %{conn: conn} do
+    board = board_fixture(%{config_overrides: %{image_hard_limit: 1}})
+    thread = thread_fixture(board)
+    id = Integer.to_string(PublicIds.public_id(thread))
+
+    check = fn target, images, status ->
+      csrf = get(conn, "/csrf-token")
+      token = json_response(csrf, 200)["csrf_token"]
+
+      csrf
+      |> recycle()
+      |> put_req_header("x-csrf-token", token)
+      |> post("/api/post/check", %{
+        "board" => board.uri,
+        "thread" => target,
+        "image_count" => images
+      })
+      |> json_response(status)
+    end
+
+    assert %{"allowed" => true} = check.(id, "1", 200)
+    assert %{"error_code" => "thread_not_found"} = check.("99999999", "1", 404)
+    assert %{"error_code" => "image_hard_limit"} = check.(id, "2", 422)
+    Repo.update!(Ecto.Changeset.change(thread, locked: true))
+    assert %{"error_code" => "thread_locked"} = check.(id, "1", 403)
   end
 
   test "classic posting redirects OP creation to the thread page", %{conn: conn} do
@@ -1644,6 +1692,17 @@ defmodule EirinchanWeb.PostControllerTest do
         reason: "Spam wave",
         expires_at: DateTime.add(DateTime.utc_now(), 24 * 60 * 60, :second)
       })
+
+    csrf = get(conn, "/csrf-token")
+
+    check =
+      csrf
+      |> recycle()
+      |> Map.put(:remote_ip, {203, 0, 113, 9})
+      |> put_req_header("x-csrf-token", json_response(csrf, 200)["csrf_token"])
+      |> post("/api/post/check", %{"board" => board.uri, "image_count" => "1"})
+
+    assert %{"error_code" => "banned"} = json_response(check, 403)
 
     conn =
       conn
