@@ -289,6 +289,7 @@ defmodule EirinchanWeb.Router do
   scope "/api", EirinchanWeb do
     pipe_through :public_json
 
+    post "/post/check", PostController, :check_upload
     post "/post", PostController, :create_json
   end
 
