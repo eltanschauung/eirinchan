@@ -7,6 +7,14 @@ defmodule EirinchanWeb.PostComponents do
   alias Eirinchan.Settings
   alias EirinchanWeb.{IpPresentation, PostView}
 
+  def post_rules(config) do
+    config
+    |> Map.take(~w(force_body force_body_op force_image_op allow_sticker_op max_body
+      maximum_lines allowed_ext_files allowed_ext_files_op reject_sample_filenames
+      max_filesize multiimage_method multiple_flags user_flag)a)
+    |> Jason.encode!()
+  end
+
   attr :groups, :list, required: true
   attr :class_name, :string, default: "boardlist"
   attr :watcher_count, :integer, default: 0

@@ -14,8 +14,10 @@ defmodule EirinchanWeb.PostController do
   alias Eirinchan.PostOwnership
   alias Eirinchan.Posts
   alias Eirinchan.Posts.PublicIds
+  alias Eirinchan.Posts.RequestGuards
   alias Eirinchan.Reports
   alias Eirinchan.Statistics
+  alias Eirinchan.Statistics.PostOutcomes
   alias Eirinchan.ThreadWatcher
   alias Eirinchan.ThreadPaths
   alias EirinchanWeb.Announcements
@@ -38,21 +40,50 @@ defmodule EirinchanWeb.PostController do
     |> do_create(params)
   end
 
+  # Advisory only. The actual upload still goes through every posting guard.
+  def check_upload(conn, params) do
+    board = conn.assigns.current_board
+    config = conn.assigns.current_board_config
+    request = post_request(conn)
+    conn = put_resp_header(conn, "cache-control", "private, no-store")
+    flag = if is_binary(params["user_flag"]), do: params["user_flag"], else: ""
+    # No thread key here: the text-only reply exemption never applies to files.
+    entries = if params["image"] == "true", do: [%{metadata: %{file_type: "image/"}}], else: []
+    attrs = %{"user_flag" => flag, "__upload_entries__" => entries}
+
+    with :ok <- RequestGuards.validate_board_lock(config, request, board),
+         :ok <- RequestGuards.validate_ipaccess(attrs, request, config, board),
+         :ok <- RequestGuards.validate_ban(attrs, request, board, config),
+         :ok <- RequestGuards.validate_ipaccess_time(attrs, request, config),
+         :ok <- RequestGuards.validate_ipaccess_upload(attrs, request, config, board),
+         :ok <-
+           Eirinchan.Posts.Validation.validate_multi_upload(params["multi_op"] == "true", request) do
+      json(conn, %{allowed: true})
+    else
+      {:error, reason} ->
+        conn
+        |> PostOutcomes.mark(:check, reason, true)
+        |> put_status(error_status(reason))
+        |> json(%{error_code: reason, error: error_message(reason, config)})
+    end
+  end
+
+  defp post_request(conn) do
+    RequestMeta.public_identity(conn)
+    |> Map.merge(%{
+      referer: List.first(get_req_header(conn, "referer")),
+      forwarded_for: RequestMeta.forwarded_for(conn),
+      user_agent: List.first(get_req_header(conn, "user-agent")),
+      moderator: conn.assigns[:current_moderator]
+    })
+  end
+
   defp do_create(conn, params) do
     params = normalize_legacy_params(conn, params)
     board = conn.assigns.current_board
     config = conn.assigns.current_board_config
 
-    request =
-      RequestMeta.public_identity(conn)
-      |> Map.put(:referer, List.first(get_req_header(conn, "referer")))
-
-    request =
-      Map.merge(request, %{
-        forwarded_for: RequestMeta.forwarded_for(conn),
-        user_agent: conn |> get_req_header("user-agent") |> List.first(),
-        moderator: conn.assigns[:current_moderator]
-      })
+    request = post_request(conn)
 
     case branch(params) do
       :report ->
@@ -175,7 +206,24 @@ defmodule EirinchanWeb.PostController do
         end
 
       :post ->
-        case Posts.create_public_post(board, params, config: config, request: request) do
+        result = Posts.create_public_post(board, params, config: config, request: request)
+
+        outcome =
+          case result do
+            {:ok, _, _} -> :accepted
+            {:error, %Ecto.Changeset{}} -> :changeset
+            {:error, reason} -> reason
+          end
+
+        conn =
+          PostOutcomes.mark(
+            conn,
+            :post,
+            outcome,
+            Eirinchan.Posts.UploadPreparation.has_upload?(params)
+          )
+
+        case result do
           {:ok, post, meta} ->
             respond_created(conn, board, post, params, meta)
 
@@ -892,6 +940,7 @@ defmodule EirinchanWeb.PostController do
   defp error_status(:sample_filename), do: :unprocessable_entity
   defp error_status(:body_required), do: :unprocessable_entity
   defp error_status(:file_required), do: :unprocessable_entity
+  defp error_status(:invalid_video), do: :unprocessable_entity
   defp error_status(:invalid_file_type), do: :unprocessable_entity
   defp error_status(:mime_exploit), do: :unprocessable_entity
   defp error_status(:file_too_large), do: :unprocessable_entity
@@ -989,6 +1038,9 @@ defmodule EirinchanWeb.PostController do
       config.error.file_required
     end
   end
+
+  defp error_message(:invalid_video, _config),
+    do: "Video could not be read or does not meet the codec, audio or duration requirements."
 
   defp error_message(:invalid_file_type, config), do: config.error.filetype
   defp error_message(:mime_exploit, config), do: config.error.mime_exploit
@@ -1198,8 +1250,7 @@ defmodule EirinchanWeb.PostController do
       end
 
     %{
-      filename: upload.filename,
-      content_type: upload.content_type,
+      format: upload_format(upload),
       size: stat && stat.size
     }
   end
@@ -1237,68 +1288,31 @@ defmodule EirinchanWeb.PostController do
 
   defp collect_uploaded_files(_value, _path), do: []
 
-  defp describe_invalid_image_upload(field_path, %Plug.Upload{} = upload, request_id, index) do
-    file_size =
-      case File.stat(upload.path) do
-        {:ok, stat} -> stat.size
-        _ -> nil
+  defp upload_format(upload) do
+    ext = upload.filename |> Path.extname() |> String.downcase()
+
+    if Eirinchan.Uploads.image_extension?(ext) or Eirinchan.Uploads.video_extension?(ext),
+      do: ext,
+      else: "other"
+  end
+
+  defp describe_invalid_image_upload(_field_path, upload, request_id, index) do
+    # Keep the decoder status, never its output (which can contain private paths).
+    status =
+      case Command.run("identify", ["-ping", "-format", "%m", upload.path <> "[0]"],
+             stderr_to_stdout: true
+           ) do
+        {_, status} -> status
       end
 
     %{
-      field: field_path,
-      filename: upload.filename,
-      content_type: upload.content_type,
-      ext: upload.filename |> Path.extname() |> String.downcase(),
-      file_size: file_size,
-      magic_bytes_hex: read_magic_bytes_hex(upload.path),
-      detected_mime: detect_mime_type(upload.path),
-      identify: identify_upload(upload.path),
-      quarantined_to: quarantine_invalid_upload(upload, request_id, index)
+      index: index,
+      format: upload_format(upload),
+      decoder_status: status,
+      quarantined: is_binary(quarantine_invalid_upload(upload, request_id, index))
     }
-  end
-
-  defp read_magic_bytes_hex(path) do
-    case File.read(path) do
-      {:ok, binary} ->
-        binary
-        |> binary_part(0, min(byte_size(binary), 16))
-        |> Base.encode16(case: :lower)
-
-      _ ->
-        nil
-    end
-  end
-
-  defp detect_mime_type(path) do
-    case System.find_executable("file") do
-      nil ->
-        nil
-
-      _file_cmd ->
-        case Command.run("file", ["--brief", "--mime-type", path], stderr_to_stdout: true) do
-          {output, 0} -> String.trim(output)
-          {output, status} -> "error(#{status}): " <> truncate_log_value(output)
-        end
-    end
-  end
-
-  defp identify_upload(path) do
-    case System.find_executable("identify") do
-      nil ->
-        %{available: false}
-
-      _identify_cmd ->
-        {output, status} = Command.run("identify", [path], stderr_to_stdout: true)
-
-        %{
-          available: true,
-          exit_status: status,
-          output: truncate_log_value(output)
-        }
-    end
   rescue
-    error ->
-      %{available: true, exit_status: nil, output: Exception.message(error)}
+    _ -> %{index: index, decoder_status: :unavailable}
   end
 
   defp quarantine_invalid_upload(%Plug.Upload{} = upload, request_id, index) do
@@ -1336,14 +1350,4 @@ defmodule EirinchanWeb.PostController do
       sanitized -> sanitized
     end
   end
-
-  defp truncate_log_value(value) when is_binary(value) do
-    if byte_size(value) > 1_000 do
-      binary_part(value, 0, 1_000) <> "...[truncated]"
-    else
-      value
-    end
-  end
-
-  defp truncate_log_value(value), do: inspect(value)
 end
