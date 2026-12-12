@@ -158,35 +158,27 @@ defmodule Eirinchan.Posts.Validation do
     end
   end
 
-  def validate_image_limit(_board, nil, _attrs, _config, _repo), do: :ok
-
-  def validate_image_limit(_board, _thread, attrs, _config, _repo)
-      when not is_map_key(attrs, "__upload_entries__"),
-      do: :ok
-
-  def validate_image_limit(_board, _thread, %{"__upload_entries__" => []}, _config, _repo),
-    do: :ok
-
   def validate_image_limit(board, thread, attrs, config, repo) do
+    additional_images =
+      attrs
+      |> Map.get("__upload_entries__", [])
+      |> Enum.count(fn %{metadata: metadata} -> Uploads.image?(metadata) end)
+
+    validate_image_count(board, thread, additional_images, config, repo)
+  end
+
+  def validate_image_count(_board, nil, _count, _config, _repo), do: :ok
+  def validate_image_count(_board, _thread, 0, _config, _repo), do: :ok
+
+  def validate_image_count(board, thread, count, config, repo) do
     if config.image_hard_limit in [0, nil] do
       :ok
     else
-      additional_images =
-        attrs
-        |> Map.get("__upload_entries__", [])
-        |> Enum.count(fn %{metadata: metadata} -> Uploads.image?(metadata) end)
+      current_images = cached_image_count(thread) || live_image_count(board, thread, repo)
 
-      cond do
-        additional_images == 0 ->
-          :ok
-
-        true ->
-          current_images = cached_image_count(thread) || live_image_count(board, thread, repo)
-
-          if current_images + additional_images > config.image_hard_limit,
-            do: {:error, :image_hard_limit},
-            else: :ok
-      end
+      if current_images + count > config.image_hard_limit,
+        do: {:error, :image_hard_limit},
+        else: :ok
     end
   end
 

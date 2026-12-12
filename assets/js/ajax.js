@@ -355,13 +355,15 @@ $(window).ready(function () {
       });
 
       var feedback = /^\/feedback(?:\s|$)/.test(payload.get("body") || "");
-      var problem = !feedback && validationError(form, payload, files, isReply);
+      var problem = feedback
+        ? (files.length ? _("Feedback does not accept attachments.") : null)
+        : validationError(form, payload, files, isReply);
       if (problem) {
         resetFormState();
         alert(problem);
         return;
       }
-      if (!files.length || feedback) {
+      if (!files.length) {
         sendPost(payload, firstAttempt, false);
         return;
       }
@@ -377,9 +379,10 @@ $(window).ready(function () {
           board: payload.get("board"),
           user_flag: payload.get("user_flag") || "",
           multi_op: !isReply && files.length > 1,
-          image: files.some(function (file) {
+          thread: payload.get("thread") || payload.get("thread_id") || "",
+          image_count: files.filter(function (file) {
             return /^image\//i.test(file.type) || /\.(png|jpe?g|gif|webp|bmp|avif|heic|heif|jxl)$/i.test(file.name);
-          })
+          }).length
         },
         success: function (result) {
           if (result && result.allowed === true) {
