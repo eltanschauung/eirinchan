@@ -144,7 +144,7 @@ def ensure_image(ref):
     try:
         docker("image", "inspect", ref, output=subprocess.DEVNULL)
     except subprocess.CalledProcessError:
-        if ref.startswith(IMAGE + "@"):
+        if ref.startswith((IMAGE + "@", IMAGE + ":")):
             docker("pull", ref)
         elif ref == LOCAL or ref.startswith("eirinchan:build-"):
             docker("build", "-t", ref, ROOT)
@@ -178,16 +178,20 @@ def restore(directory, image, previous):
                     "-xf", "-", source=archive)
             app("/app/bin/container-migrate")
             start("app")
-            # Only reconnect the public proxy after migration and app health checks.
-            start("caddy")
             if env.get("EIRINCHAN_GEOIP_ENABLED") == "1":
                 compose("up", "-d", "geoipupdate")
+            # Reconnect the public proxy last so no posts arrive during migration.
+            start("caddy")
         except BaseException:
-            if STATE.exists():
-                compose("down")
-                STATE.rename(Path(temp) / "failed")
-            if previous:
-                previous.rename(STATE)
+            try:
+                if STATE.exists():
+                    compose("down")
+            finally:
+                # Restore the original selection even if the daemon is unavailable.
+                if STATE.exists():
+                    STATE.rename(Path(temp) / "failed")
+                if previous:
+                    previous.rename(STATE)
             raise
 
 
@@ -204,10 +208,22 @@ def main():
     recovery.add_argument("--replace", action="store_true")
     args = parser.parse_args()
     installed = STATE.exists()
+    if installed:
+        for key, value in settings(STATE).items():
+            check(os.environ.get(key, value) == value,
+                  f"Shell override for {key} differs from install.env")
+    if args.command == "backup" and args.directory:
+        path = args.directory.resolve()
+        check(not path.exists(), "Backup destination already exists")
+        check(ROOT not in path.parents or BACKUPS in path.parents,
+              "Keep backups outside the checkout or inside .eirinchan-backups/")
     if args.command == "restore":
         check(not installed or args.replace, "Use --replace to restore over an installation")
         verify(args.directory)
         env = settings(args.directory)
+        for key, value in env.items():
+            check(os.environ.get(key, value) == value,
+                  f"Shell override for {key} differs from the backup")
         project = env["COMPOSE_PROJECT_NAME"]
         if installed:
             check(project == settings(STATE)["COMPOSE_PROJECT_NAME"], "Compose project mismatch")
@@ -225,6 +241,11 @@ def main():
         return
 
     compose("config", "--quiet")
+    active = settings(STATE)
+    # A wrong project or missing volume must not yield an empty replacement site.
+    for volume in ("database-data", "application-state"):
+        name = active["COMPOSE_PROJECT_NAME"] + "_" + volume + active.get("EIRINCHAN_VOLUME_SUFFIX", "")
+        docker("volume", "inspect", name, output=subprocess.DEVNULL)
     running = compose("ps", "--services", "--status", "running", capture=True).splitlines()
     resume = True
     try:
@@ -239,10 +260,10 @@ def main():
             resume = False
             print("Migration and health checks passed.")
     finally:
-        if resume and STATE.exists():
+        if resume and STATE.exists() and settings(STATE) == active:
             if running:
                 start(*running)
-            else:
+            if "database" not in running:
                 compose("stop", "database")
 
 
