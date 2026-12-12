@@ -4,6 +4,23 @@ defmodule Eirinchan.UploadsTest do
   alias Eirinchan.Uploads
   import Eirinchan.UploadsFixtures, only: [raw_upload_fixture: 2]
 
+  test "preflight failure diagnostics do not include filenames or file contents" do
+    upload = raw_upload_fixture("private-filename.png", "not an image")
+    on_exit(fn -> File.rm(upload.path) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, :mime_exploit} =
+                 Uploads.prepare(upload, %{allowed_ext_files: [".png"]})
+      end)
+
+    assert log =~ ~s("event":"upload.failed")
+    assert log =~ ~s("stage":"preflight")
+    assert log =~ ~s("format":".png")
+    refute log =~ "private-filename"
+    refute log =~ "not an image"
+  end
+
   test "describe preserves spaces in original display filenames" do
     upload = raw_upload_fixture("two words.txt", "hello")
     on_exit(fn -> File.rm(upload.path) end)
