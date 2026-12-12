@@ -4,7 +4,7 @@ defmodule Eirinchan.MixProject do
   def project do
     [
       app: :eirinchan,
-      version: "0.1.0",
+      version: File.read!(Path.join(__DIR__, "VERSION")) |> String.trim(),
       elixir: "~> 1.20.4",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,

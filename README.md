@@ -34,8 +34,8 @@ The supported production installation uses Docker Compose. Before starting:
 Then run:
 
 ```sh
-git clone https://github.com/eltanschauung/eirinchan-devel.git
-cd eirinchan-devel
+git clone https://github.com/eltanschauung/eirinchan.git
+cd eirinchan
 ./eirinchan install
 ```
 
@@ -175,7 +175,7 @@ historical posts are not scanned or attributed speculatively.
 
 ## Security
 
-This software has been heavily pentested by GPT 5.6 Pro in software-side and live environments. This software is not subject to CSRF vulnerability recently found in Vichan.
+Report vulnerabilities privately using [the security policy](SECURITY.md). See [LICENSE](LICENSE) for the MIT grant on original code, upstream licenses and third-party terms.
 
 JSON moderator clients must preserve cookies, fetch `/csrf-token` (using `Accept: */*`),
 and send its `csrf_token` as `x-csrf-token` on `/manage/login` and `/manage/logout`.
