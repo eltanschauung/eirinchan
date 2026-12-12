@@ -921,7 +921,7 @@ defmodule EirinchanWeb.BoardManagementControllerTest do
     refute page =~ ~s(name="password" placeholder="Password")
     assert page =~ ~s(name="file")
     refute page =~ ~s(name="files[]")
-    refute page =~ "multiple"
+    assert Floki.find(Floki.parse_document!(page), "input[type=file][multiple]") == []
   end
 
   test "board page exposes multi-file selector when max_images is greater than one", %{conn: conn} do
@@ -933,7 +933,7 @@ defmodule EirinchanWeb.BoardManagementControllerTest do
       |> html_response(200)
 
     assert page =~ ~s(name="files[]")
-    assert page =~ "multiple"
+    assert [_] = Floki.find(Floki.parse_document!(page), "input[type=file][multiple]")
   end
 
   test "board page renders user flag select with the configured default", %{conn: conn} do
