@@ -280,6 +280,55 @@ $(window).ready(function () {
       payload.set("_csrf_token", currentCsrfToken());
       payload.set("post", submitLabel);
 
+      var files = [];
+      payload.forEach(function (value) {
+        if (value instanceof File && value.name) files.push(value);
+      });
+
+      if (!files.length || /^\/feedback(?:\s|$)/.test(payload.get("body") || "")) {
+        sendPost(payload, firstAttempt, false);
+        return;
+      }
+
+      // Only send the policy inputs. Keep the original FormData for the approved upload.
+      $.ajax({
+        url: "/api/post/check",
+        type: "POST",
+        dataType: "json",
+        timeout: 15000,
+        headers: {"X-CSRF-Token": currentCsrfToken(), Accept: "application/json"},
+        data: {
+          board: payload.get("board"),
+          user_flag: payload.get("user_flag") || "",
+          multi_op: !isReply && files.length > 1,
+          image: files.some(function (file) {
+            return /^image\//i.test(file.type) || /\.(png|jpe?g|gif|webp|bmp|avif|heic|heif|jxl)$/i.test(file.name);
+          })
+        },
+        success: function (result) {
+          if (result && result.allowed === true) {
+            sendPost(payload, firstAttempt, true);
+          } else {
+            alert(_("Could not verify upload eligibility. No files were sent."));
+            resetFormState();
+          }
+        },
+        error: function (xhr) {
+          var message = parsedErrorMessage(xhr);
+          if (firstAttempt && isCsrfFailure(xhr, message)) {
+            refreshCsrfToken().done(function () { submitAjax(false); }).fail(function () {
+              alert(_("Your tab is out of date. No files were sent."));
+              resetFormState();
+            });
+            return;
+          }
+          alert(message || _("Could not verify upload eligibility. No files were sent."));
+          resetFormState();
+        }
+      });
+    }
+
+    function sendPost(payload, firstAttempt, uploading) {
       $(document).trigger("ajax_before_post", [payload, form]);
 
       $.ajax(
@@ -306,7 +355,7 @@ $(window).ready(function () {
           },
           success: function (response) {
             if (response.error) {
-              if (response.banned) {
+              if (response.banned && !uploading) {
                 fallbackToBrowserSubmit();
               } else {
                 alert(response.error);
@@ -455,12 +504,10 @@ $(window).ready(function () {
             });
           },
           error: function (xhr) {
-            console.log(xhr);
-
             var message = parsedErrorMessage(xhr);
             var csrfFailure = isCsrfFailure(xhr, message);
 
-            if (xhr && xhr.responseJSON && xhr.responseJSON.banned) {
+            if (!uploading && xhr && xhr.responseJSON && xhr.responseJSON.banned) {
               fallbackToBrowserSubmit();
               return;
             }

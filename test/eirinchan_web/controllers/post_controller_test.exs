@@ -10,6 +10,25 @@ defmodule EirinchanWeb.PostControllerTest do
   alias Eirinchan.Repo
   alias Eirinchan.ThreadWatcher
 
+  test "upload checks enforce CSRF and board access without submitting a post", %{conn: conn} do
+    board = board_fixture(%{config_overrides: %{board_locked: true}})
+    params = %{"board" => board.uri, "image" => "true"}
+    assert %{"csrf" => true} = conn |> post("/api/post/check", params) |> json_response(403)
+
+    csrf = get(conn, "/csrf-token")
+    token = json_response(csrf, 200)["csrf_token"]
+
+    result =
+      csrf
+      |> recycle()
+      |> put_req_header("x-csrf-token", token)
+      |> post("/api/post/check", params)
+
+    assert %{"error_code" => "board_locked"} = json_response(result, 403)
+    assert ["private, no-store"] = get_resp_header(result, "cache-control")
+    refute Repo.exists?(from p in Post, where: p.board_id == ^board.id)
+  end
+
   test "classic posting redirects OP creation to the thread page", %{conn: conn} do
     board = board_fixture(%{title: "Technology"})
 

@@ -25,6 +25,13 @@ defmodule Eirinchan.Posts.Validation do
     end
   end
 
+  def validate_multi_upload(multi_op?, request) do
+    if multi_op? and AccessList.enabled?() and
+         not AccessList.allowed?(request[:remote_ip] || request["remote_ip"]),
+       do: {:error, :access_list},
+       else: :ok
+  end
+
   def validate_upload_preflight(op?, attrs, config, request) do
     uploads = UploadPreparation.uploads(attrs)
     embed? = present_embed?(attrs)
@@ -42,12 +49,9 @@ defmodule Eirinchan.Posts.Validation do
       config.reject_sample_filenames and sample_filename?(uploads) ->
         {:error, :sample_filename}
 
-      op? and length(uploads) > 1 and AccessList.enabled?() and
-          not AccessList.allowed?(request[:remote_ip] || request["remote_ip"]) ->
-        {:error, :access_list}
-
       true ->
-        with :ok <- validate_raw_upload_types(uploads, config, op?),
+        with :ok <- validate_multi_upload(op? and length(uploads) > 1, request),
+             :ok <- validate_raw_upload_types(uploads, config, op?),
              :ok <- validate_raw_upload_sizes(uploads, config) do
           :ok
         end

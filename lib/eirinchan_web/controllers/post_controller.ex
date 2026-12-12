@@ -14,6 +14,7 @@ defmodule EirinchanWeb.PostController do
   alias Eirinchan.PostOwnership
   alias Eirinchan.Posts
   alias Eirinchan.Posts.PublicIds
+  alias Eirinchan.Posts.RequestGuards
   alias Eirinchan.Reports
   alias Eirinchan.Statistics
   alias Eirinchan.ThreadWatcher
@@ -38,21 +39,49 @@ defmodule EirinchanWeb.PostController do
     |> do_create(params)
   end
 
+  # Advisory only. The actual upload still goes through every posting guard.
+  def check_upload(conn, params) do
+    board = conn.assigns.current_board
+    config = conn.assigns.current_board_config
+    request = post_request(conn)
+    conn = put_resp_header(conn, "cache-control", "private, no-store")
+    flag = if is_binary(params["user_flag"]), do: params["user_flag"], else: ""
+    # No thread key here: the text-only reply exemption never applies to files.
+    entries = if params["image"] == "true", do: [%{metadata: %{file_type: "image/"}}], else: []
+    attrs = %{"user_flag" => flag, "__upload_entries__" => entries}
+
+    with :ok <- RequestGuards.validate_board_lock(config, request, board),
+         :ok <- RequestGuards.validate_ipaccess(attrs, request, config, board),
+         :ok <- RequestGuards.validate_ban(attrs, request, board, config),
+         :ok <- RequestGuards.validate_ipaccess_time(attrs, request, config),
+         :ok <- RequestGuards.validate_ipaccess_upload(attrs, request, config, board),
+         :ok <-
+           Eirinchan.Posts.Validation.validate_multi_upload(params["multi_op"] == "true", request) do
+      json(conn, %{allowed: true})
+    else
+      {:error, reason} ->
+        conn
+        |> put_status(error_status(reason))
+        |> json(%{error_code: reason, error: error_message(reason, config)})
+    end
+  end
+
+  defp post_request(conn) do
+    RequestMeta.public_identity(conn)
+    |> Map.merge(%{
+      referer: List.first(get_req_header(conn, "referer")),
+      forwarded_for: RequestMeta.forwarded_for(conn),
+      user_agent: List.first(get_req_header(conn, "user-agent")),
+      moderator: conn.assigns[:current_moderator]
+    })
+  end
+
   defp do_create(conn, params) do
     params = normalize_legacy_params(conn, params)
     board = conn.assigns.current_board
     config = conn.assigns.current_board_config
 
-    request =
-      RequestMeta.public_identity(conn)
-      |> Map.put(:referer, List.first(get_req_header(conn, "referer")))
-
-    request =
-      Map.merge(request, %{
-        forwarded_for: RequestMeta.forwarded_for(conn),
-        user_agent: conn |> get_req_header("user-agent") |> List.first(),
-        moderator: conn.assigns[:current_moderator]
-      })
+    request = post_request(conn)
 
     case branch(params) do
       :report ->
