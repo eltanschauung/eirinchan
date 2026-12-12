@@ -29,7 +29,7 @@ RUN mix local.hex --force && mix local.rebar --force
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
-COPY mix.exs mix.lock ./
+COPY mix.exs mix.lock VERSION ./
 COPY config ./config
 RUN mix deps.get --only prod && mix deps.compile
 
