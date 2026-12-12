@@ -27,8 +27,9 @@ Shoot me a question on Telegram if you need help: @eltanschauung
 
 The supported production installation uses Docker Compose. Before starting:
 
-- install Docker Engine with the Compose v2 plugin;
-- point a public hostname at the server; and
+- install Docker Engine, a current Docker Compose plugin with `up --wait`, Bash,
+  OpenSSL, `flock` (util-linux) and Python 3.9 or newer
+- point a public hostname at the server
 - allow inbound TCP ports 80 and 443 and UDP port 443.
 
 Then run:
@@ -65,6 +66,76 @@ Stopping the stack with `./eirinchan stop` preserves all volumes. Do not use
 
 There is intentionally no browser installation endpoint and there are no default
 administrator credentials.
+
+## Release images and updates
+
+`./eirinchan install` builds from source. For a new installation using a prebuilt Linux
+x86-64 image, check out the release tag and run `./eirinchan install "$(cat VERSION)"`.
+Images are published at [GHCR](https://github.com/eltanschauung/eirinchan/pkgs/container/eirinchan)
+as `ghcr.io/eltanschauung/eirinchan:X.Y.Z`. The latest stable release also has the `latest` tag.
+Pulling restricted packages requires a Docker login to GHCR.
+
+Existing Compose installations keep their original project, volume names and secrets. To
+adopt the new commands from an older release, first save an independent backup and update
+the checkout to a published release. Keep the existing `.eirinchan/` directory in place.
+Do not rerun the installer for an upgrade.
+
+```sh
+./eirinchan update                   # latest stable image
+./eirinchan update "$(cat VERSION)"  # release matching this checkout
+./eirinchan update --build           # build this checkout locally
+```
+
+The updater prepares the image before downtime. It pauses writers, takes a verified
+backup, loads it into new PostgreSQL 17 and application volumes, runs migrations and
+waits for the app to become healthy before starting the proxy. Registry updates pin the
+downloaded digest. The command leaves the Git checkout and the supporting service versions
+alone. Review new Compose files and release notes before changing major versions.
+
+Allow space for a backup and a second copy of the database and application state. The previous
+volumes and the saved installation directory remain available after a successful switch.
+A failed migration or health check restores the previous selection and restarts the services
+that were running. If Docker or the host itself fails, inspect the printed recovery directory
+and the Compose volumes before restarting. Recover the previous installation directory
+alongside its matching image and volumes, or use the verified backup below. Never start an
+older app against a newer schema as a rollback.
+
+## Private backups and disaster recovery
+
+```sh
+./eirinchan backup
+./eirinchan backup /private/offsite-staging/board-01
+./eirinchan restore /private/offsite-staging/board-01
+./eirinchan restore /private/offsite-staging/board-01 --replace
+```
+
+The default destination is a new private directory under `.eirinchan-backups/`. A custom
+destination must not exist. Backups briefly stop the app and proxy and resume the prior
+services afterward. Each backup contains a PostgreSQL custom dump, the application volume
+(including uploads, generated pages, logs and `var/settings.json` if present), `install.env`,
+the database password, application secret and optional MaxMind credentials. Caddy manages
+certificates separately. The optional GeoIP database is downloaded again by its updater.
+
+These directories contain **unencrypted private data and secrets**. Keep them out of Git,
+restrict access, encrypt off-host copies and test recovery. SHA-256 checksums detect corruption.
+Only restore trusted backups. A database dump can execute SQL. Keep the release tag and any
+custom image or source alongside the backup.
+
+For a fresh restore, use a clean checkout of the matching release on a host with Docker and
+no running instance for that project. Run `restore` directly, skipping `install`. To replace
+an existing installation of the same project, explicitly pass `--replace`. It first saves
+a recovery backup. Restore starts the site with the saved hostname and credentials.
+Check `./eirinchan doctor`, administrator access and sample uploads before retiring old volumes.
+Backups and old volumes are retained until you remove them.
+
+## Development and release version
+
+The debug server binds to `127.0.0.1:4001`. For an isolated development network, explicitly set
+`EIRINCHAN_BIND_IP=0.0.0.0` before running `mix phx.server`. Keep debug endpoints off public networks.
+
+`VERSION` is the single source for the application version. Update it on the release branch,
+run CI, then publish a GitHub release from `main-release` with the matching `vX.Y.Z` tag.
+The image workflow checks the tag and ancestry before publishing.
 
 ## Feedback from posting forms
 
