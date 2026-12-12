@@ -11,7 +11,10 @@ usage() {
 Usage: ./eirinchan COMMAND
 
 Commands:
-  install   Build and install Eirinchan, then create the first administrator
+  install [VERSION]  Build locally or install a specified GHCR version
+  update [VERSION | --build]  Upgrade to latest, a release or this checkout
+  backup [DIRECTORY]  Save a private, consistent snapshot
+  restore DIRECTORY [--replace]  Restore to a fresh or existing installation
   start     Start the existing Eirinchan installation
   stop      Stop containers without deleting persistent data
   restart   Restart the existing installation
@@ -307,8 +310,14 @@ install_stack() {
   echo "Pulling supporting services..."
   compose pull "${pull_services[@]}"
 
-  echo "Building the immutable Eirinchan release..."
-  compose build --pull app
+  if [ -n "${1:-}" ]; then
+    local image="ghcr.io/eltanschauung/eirinchan:${1#v}"
+    docker pull "$image"
+    printf 'EIRINCHAN_IMAGE=%s\n' "$image" >>"$ENV_FILE"
+  elif [ -z "$(env_value EIRINCHAN_IMAGE)" ]; then
+    echo "Building the immutable Eirinchan release..."
+    compose build --pull app
+  fi
 
   if geoip_enabled; then
     echo "Downloading GeoLite2-Country..."
@@ -404,10 +413,34 @@ doctor() {
 
 command="${1:-help}"
 
+# Mutating commands must never run concurrently on one installation.
+case "$command" in
+  install|update|backup|restore|start|stop|restart)
+    require_command flock
+    exec 9>"$ROOT/.eirinchan.lock"
+    flock -n 9 || die "another installer command is running"
+    for name in COMPOSE_PROJECT_NAME EIRINCHAN_IMAGE EIRINCHAN_VOLUME_SUFFIX; do
+      unset "$name"
+    done
+    ;;
+esac
+
 case "$command" in
   install)
-    [ "$#" -eq 1 ] || die "install does not accept positional arguments"
-    install_stack
+    [ "$#" -le 2 ] || die "usage: ./eirinchan install [VERSION]"
+    if [ "$#" -eq 2 ]; then
+      [[ "$2" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid image version"
+      [ ! -f "$ENV_FILE" ] || die "use update to change an existing installation"
+    fi
+    install_stack "${2:-}"
+    ;;
+  backup|restore|update)
+    require_docker
+    require_command python3
+    if [ "$command" != restore ] || [ -e "$STATE_DIR" ]; then
+      require_installation
+    fi
+    exec python3 "$ROOT/docker/maintenance.py" "$@"
     ;;
   start)
     [ "$#" -eq 1 ] || die "start does not accept positional arguments"
