@@ -69,6 +69,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=builder --chown=root:root /opt/eirinchan /app
+COPY LICENSE /app/LICENSE
+COPY LICENSES /app/LICENSES
 COPY --chown=root:root docker/entrypoint.sh /usr/local/bin/eirinchan-entrypoint
 
 RUN chmod 0755 /usr/local/bin/eirinchan-entrypoint \
