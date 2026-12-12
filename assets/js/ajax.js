@@ -79,6 +79,57 @@ $(window).ready(function () {
       ? _(messages[result.error_code]) : result.error;
   }
 
+  function validationError(form, payload, files, reply) {
+    var rules = JSON.parse(form.getAttribute("data-post-rules") || "null");
+    if (!rules) return null;
+    var body = payload.get("body") || "";
+    var embed = (payload.get("embed") || "").trim();
+    if (!(body.trim()) && ((reply ? rules.force_body : rules.force_body_op) || (!files.length && !embed))) {
+      return alertText({error_code: "body_required"});
+    }
+    if (!reply && rules.force_image_op && !files.length && !embed &&
+        !(rules.allow_sticker_op && /^\s*:/m.test(body))) {
+      return _("A new thread on this board requires an attachment.");
+    }
+    if (rules.max_body > 0 && body.length > rules.max_body && window.Intl && Intl.Segmenter &&
+        Array.from(new Intl.Segmenter().segment(body)).length > rules.max_body) {
+      return _("The comment exceeds the character limit of ") + rules.max_body + ".";
+    }
+    if (rules.maximum_lines > 0 && body.split("\n").length > rules.maximum_lines) {
+      return _("The comment exceeds the line limit of ") + rules.maximum_lines + ".";
+    }
+    var flag = (payload.get("user_flag") || "").trim().toLowerCase();
+    var meta = document.querySelector('meta[name="eirinchan:user-flag-allowed-values"]');
+    if (rules.user_flag && flag && meta) {
+      var allowed = JSON.parse(meta.content);
+      var flags = rules.multiple_flags ? flag.split(",") : [flag];
+      if ((rules.multiple_flags && Array.from(flag).length > 300) ||
+          flags.some(function (code) { return code.trim() && !allowed.includes(code.trim()); })) {
+        return alertText({error_code: "invalid_user_flag"});
+      }
+    }
+    var extensions = (!reply && rules.allowed_ext_files_op) || rules.allowed_ext_files;
+    var total = 0;
+    for (var file of files) {
+      var name = file.name.trim().toLowerCase();
+      if (rules.reject_sample_filenames && /sample|p0_master/.test(name)) {
+        return alertText({error_code: "sample_filename"});
+      }
+      if (extensions && !extensions.some(function (ext) {
+        return name.endsWith(ext.toLowerCase()) && name.length > ext.length;
+      })) {
+        return _("File type not allowed. Accepted extensions are ") + extensions.join(", ") + ".";
+      }
+      total += file.size;
+      var split = rules.multiimage_method === "split";
+      if (rules.max_filesize > 0 && (split ? total : file.size) > rules.max_filesize) {
+        return (split ? _("Combined file size exceeds ") : _("An attachment exceeds ")) +
+          rules.max_filesize + _(" bytes.");
+      }
+    }
+    return null;
+  }
+
   function parsedErrorMessage(xhr) {
     if (!xhr) {
       return null;
@@ -303,7 +354,14 @@ $(window).ready(function () {
         if (value instanceof File && value.name) files.push(value);
       });
 
-      if (!files.length || /^\/feedback(?:\s|$)/.test(payload.get("body") || "")) {
+      var feedback = /^\/feedback(?:\s|$)/.test(payload.get("body") || "");
+      var problem = !feedback && validationError(form, payload, files, isReply);
+      if (problem) {
+        resetFormState();
+        alert(problem);
+        return;
+      }
+      if (!files.length || feedback) {
         sendPost(payload, firstAttempt, false);
         return;
       }
@@ -576,9 +634,9 @@ $(window).ready(function () {
       );
     }
 
-    submitAjax(true);
     $submitInputs.val(_("Posting..."));
     $submitInputs.attr("disabled", true);
+    submitAjax(true);
     return false;
   });
 });

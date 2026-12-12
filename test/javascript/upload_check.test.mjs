@@ -59,3 +59,27 @@ test("authentication uses a plain alert without HTML or extra actions", async t 
   assert.deepEqual(alerts, ["Authentication is required before this post can be submitted."]);
   assert.equal(requests.length, 1);
 });
+
+for (const [description, files, rules, error] of [
+  ["blank post", [], {}, /comment/],
+  ["required caption", ["cover.png"], {force_body_op:true}, /comment/],
+  ["sample", ["P0_MASTER.jpg"], {reject_sample_filenames:true}, /sample/],
+  ["file extension", ["clip.mp4"], {allowed_ext_files_op:[".png"]}, /extensions/],
+  ["batch size", ["a.png","b.png"], {max_filesize:7,multiimage_method:"split"}, /Combined/],
+  ["user flag", ["a.png"], {user_flag:true,multiple_flags:true}, /flag codes/]
+]) {
+  test("rejects invalid " + description + " before sending any request", async t => {
+    const {form, requests, alerts} = await setup(t, files);
+    form.attr("data-post-rules", JSON.stringify(rules));
+    if (/comment/.test(error.source)) form.find("textarea").val("  ");
+    if (rules.user_flag) {
+      form[0].ownerDocument.head.insertAdjacentHTML("beforeend",
+        '<meta name="eirinchan:user-flag-allowed-values" content=\'["country"]\'>');
+      form.find("[name=user_flag]").val("country,bogus");
+    }
+    form.trigger("submit");
+    assert.equal(requests.length, 0);
+    assert.match(alerts[0], error);
+    assert.equal(form.find(":submit").prop("disabled"), false);
+  });
+}
