@@ -38,7 +38,8 @@ COPY lib ./lib
 COPY priv ./priv
 COPY rel ./rel
 
-RUN mix run --no-start priv/scripts/build_public_bundles.exs \
+# Compile assets without evaluating the installer-only runtime configuration.
+RUN elixir -pa _build/prod/lib/jason/ebin priv/scripts/build_public_bundles.exs \
     && npm run js:audit \
     && mix release --path /opt/eirinchan
 
