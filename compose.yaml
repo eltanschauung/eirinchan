@@ -64,7 +64,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: eirinchan:local
+    image: ${EIRINCHAN_IMAGE:-eirinchan:local}
     restart: unless-stopped
     environment:
       ALLOWED_HOSTS: ${EIRINCHAN_HOST}
@@ -149,9 +149,11 @@ networks:
 
 volumes:
   application-state:
+    name: ${COMPOSE_PROJECT_NAME:-eirinchan}_application-state${EIRINCHAN_VOLUME_SUFFIX:-}
   caddy-config:
   caddy-data:
   database-data:
+    name: ${COMPOSE_PROJECT_NAME:-eirinchan}_database-data${EIRINCHAN_VOLUME_SUFFIX:-}
   geoip-data:
 
 secrets:

@@ -32,6 +32,8 @@ AGENTS.md
 
 # Local runtime state
 /.eirinchan/
+/.eirinchan-backups/
+/.eirinchan.lock
 /.eirinchan.new.*/
 /access.log
 /var/settings.json
