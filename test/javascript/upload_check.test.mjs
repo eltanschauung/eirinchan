@@ -31,7 +31,7 @@ test("upload denial sends no files, keeps draft and unlocks submission", async t
   form.trigger("submit").trigger("submit");
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "/api/post/check");
-  assert.equal(requests[0].data.image, true);
+  assert.equal(requests[0].data.image_count, 1);
   assert.doesNotMatch(JSON.stringify(requests[0].data), /Draft|cover.png|files/);
   requests[0].error({status:403, responseJSON:{error:"Wait for image access."}});
   assert.deepEqual(alerts, ["Wait for image access."]);
@@ -45,7 +45,7 @@ test("only approval dispatches the exact checked files, including mixed batches"
   const {form, requests} = await setup(t, ["a.webm", "b.PNG"]);
   form.trigger("submit");
   assert.equal(requests[0].data.multi_op, true);
-  assert.equal(requests[0].data.image, true);
+  assert.equal(requests[0].data.image_count, 1);
   requests[0].success({allowed:true});
   assert.equal(requests.length, 2);
   assert.equal(requests[1].url, "/api/post");
@@ -83,3 +83,21 @@ for (const [description, files, rules, error] of [
     assert.equal(form.find(":submit").prop("disabled"), false);
   });
 }
+
+test("reply eligibility includes the target and image count without the files", async t => {
+  const {form, requests} = await setup(t, ["one.png", "two.jpg", "clip.webm"]);
+  form.append('<input name="thread" value="123">');
+  form.trigger("submit");
+  assert.equal(requests[0].data.thread, "123");
+  assert.equal(requests[0].data.image_count, 2);
+  assert.equal(requests[0].data.multi_op, false);
+  assert.doesNotMatch(JSON.stringify(requests[0].data), /png|jpg|webm/);
+});
+
+test("feedback does not send unused attachments", async t => {
+  const {form, requests, alerts} = await setup(t);
+  form.find("textarea").val("/feedback draft");
+  form.trigger("submit");
+  assert.equal(requests.length, 0);
+  assert.deepEqual(alerts, ["Feedback does not accept attachments."]);
+});

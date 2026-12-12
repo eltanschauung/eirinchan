@@ -15,6 +15,9 @@ defmodule EirinchanWeb.PostController do
   alias Eirinchan.Posts
   alias Eirinchan.Posts.PublicIds
   alias Eirinchan.Posts.RequestGuards
+  alias Eirinchan.Posts.ThreadLookup
+  alias Eirinchan.Posts.Validation
+  alias Eirinchan.Repo
   alias Eirinchan.Reports
   alias Eirinchan.Statistics
   alias Eirinchan.Statistics.PostOutcomes
@@ -47,8 +50,14 @@ defmodule EirinchanWeb.PostController do
     request = post_request(conn)
     conn = put_resp_header(conn, "cache-control", "private, no-store")
     flag = if is_binary(params["user_flag"]), do: params["user_flag"], else: ""
-    # No thread key here: the text-only reply exemption never applies to files.
-    entries = if params["image"] == "true", do: [%{metadata: %{file_type: "image/"}}], else: []
+    thread_id = if params["thread"] != "", do: params["thread"]
+    count = params["image_count"]
+
+    image_count =
+      if is_binary(count) and count =~ ~r/\A[0-9]{1,8}\z/, do: String.to_integer(count), else: 0
+
+    # Keep the thread out of attrs so the text-only reply exemption never applies to files.
+    entries = if image_count > 0, do: [%{metadata: %{file_type: "image/"}}], else: []
     attrs = %{"user_flag" => flag, "__upload_entries__" => entries}
 
     with :ok <- RequestGuards.validate_board_lock(config, request, board),
@@ -56,8 +65,11 @@ defmodule EirinchanWeb.PostController do
          :ok <- RequestGuards.validate_ban(attrs, request, board, config),
          :ok <- RequestGuards.validate_ipaccess_time(attrs, request, config),
          :ok <- RequestGuards.validate_ipaccess_upload(attrs, request, config, board),
-         :ok <-
-           Eirinchan.Posts.Validation.validate_multi_upload(params["multi_op"] == "true", request) do
+         :ok <- Validation.validate_multi_upload(params["multi_op"] == "true", request),
+         {:ok, thread} <- ThreadLookup.fetch_thread(board, thread_id, Repo),
+         :ok <- RequestGuards.validate_thread_lock(thread, request, board),
+         :ok <- Validation.validate_reply_limit(board, thread, config, Repo),
+         :ok <- Validation.validate_image_count(board, thread, image_count, config, Repo) do
       json(conn, %{allowed: true})
     else
       {:error, reason} ->

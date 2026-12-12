@@ -1614,7 +1614,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
       |> html_response(200)
 
     assert page =~ "Recent Posts"
-    assert page =~ ~s(src="/main.js")
+    assert page =~ ~s|src="#{EirinchanWeb.Layouts.versioned_javascript("/main.js", nil)}"|
     assert page =~ ~s(src="/js/mod/recent-posts.js")
     assert page =~ ~s(class="post-wrapper")
     assert page =~ ~s(class="eita-link")
@@ -1663,7 +1663,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
       |> get("/manage/recent-posts/browser", %{"board" => board.uri, "limit" => "25"})
       |> html_response(200)
 
-    assert page =~ ~s(src="/main.js")
+    assert page =~ ~s|src="#{EirinchanWeb.Layouts.versioned_javascript("/main.js", nil)}"|
     assert page =~ ~s(src="/js/mod/recent-posts.js")
     assert page =~ ~s(data-secure-href="/mod.php?/#{board.uri}/deletefile/#{public_id}/1/)
     assert page =~ ~s(data-secure-href="/mod.php?/#{board.uri}/spoiler/#{public_id}/1/)
