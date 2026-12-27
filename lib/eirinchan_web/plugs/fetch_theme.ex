@@ -33,7 +33,12 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
     light_theme =
       theme_entry(light_theme_identifier, registry) || theme_entry(registry.default, registry)
 
-    dark_theme = theme_entry(dark_theme_identifier, registry)
+    device? = saved_theme_identifier == "device"
+    saved_theme_identifier = if device?, do: nil, else: saved_theme_identifier
+
+    dark_theme =
+      theme_entry(dark_theme_identifier, registry) ||
+        if(device?, do: theme_entry("tomorrow", registry))
 
     auto_theme? =
       is_nil(forced_theme_identifier) and is_nil(saved_theme_identifier) and
@@ -45,7 +50,8 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
         if(auto_theme? and dark_scheme?(conn), do: dark_theme.name, else: light_theme.name)
 
     theme = theme_entry(theme_identifier, registry) || theme_entry(registry.default, registry)
-    theme_options = if forced_theme_identifier, do: [], else: registry.public
+    device = %{name: "device", label: "Device Style", stylesheet: nil}
+    theme_options = if forced_theme_identifier, do: [], else: [device | registry.public]
 
     conn
     |> assign(:theme_name, theme.name)

@@ -91,6 +91,20 @@ defmodule EirinchanWeb.ThemeLayoutTest do
            ]
   end
 
+  test "Device Style comes first and follows the device after a fixed global selection", %{conn: conn} do
+    page =
+      conn
+      |> put_req_cookie("theme", "device")
+      |> put_req_cookie("eirinchan_color_scheme", "dark")
+      |> get("/search.php", %{"q" => ""})
+      |> html_response(200)
+      |> Floki.parse_document!()
+
+    assert ["Device Style" | _] = Floki.attribute(page, "[data-style-select] option", "value")
+    assert ["Device Style"] = Floki.attribute(page, "[data-style-select] option[selected]", "value")
+    assert ["tomorrow"] = Floki.attribute(page, "#stylesheet", "data-auto-theme-dark-name")
+  end
+
   test "instance default dark theme is selected without a saved theme", %{conn: conn} do
     :ok = Eirinchan.Settings.persist_instance_config(%{default_theme_dark: "tomorrow"})
 
