@@ -216,10 +216,11 @@ retention policy.
 
 ## User-Agent bans and IP-access activity
 
-New post bans prefill both the stored IP and recorded User-Agent. Either target
+New post bans prefill the recorded User-Agent but leave its checkbox unchecked.
+Check it to also ban the User-Agent. When enabled, either target
 independently matches (IP **or** exact, case-sensitive User-Agent) within the
-ban's board scope. The public ban response is unchanged. Clear the User-Agent
-field for an IP-only ban. Common browser User-Agents can match unrelated users;
+ban's board scope. The public ban response is unchanged. Existing User-Agent bans open with the box checked.
+Uncheck it to remove that target. Common browser User-Agents can match unrelated users;
 this is not a unique device identifier. Older posts without a recorded agent
 leave that field blank rather than guessing. IP-less posts can use an agent-only
 ban. B24 retains its existing requirement for a stored IP/subnet.
