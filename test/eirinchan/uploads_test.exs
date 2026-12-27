@@ -5,6 +5,20 @@ defmodule Eirinchan.UploadsTest do
   import Eirinchan.UploadsFixtures, only: [raw_upload_fixture: 2]
 
   @tag :tmp_dir
+  test "large GIF previews preserve timing, aspect ratio and frame limits", %{tmp_dir: dir} do
+    source = Path.join(dir, "large.gif")
+    preview = Path.join(dir, "preview.gif")
+    config = %{Eirinchan.Runtime.Config.compose() | thumb_keep_animation_frames: 2}
+    {_, 0} = System.cmd("convert", ~w(-delay 4 -size 60x100 xc:red xc:blue xc:green) ++ [source])
+
+    # Simulate a large canvas without allocating it in the test suite.
+    metadata = %{file_type: "image/gif", ext: ".gif", image_width: 4200, image_height: 4200}
+    assert :ok = Uploads.regenerate_thumbnail(source, preview, config, metadata, false)
+    assert {"150x250:4 150x250:4 ", 0} =
+             System.cmd("identify", ["-ping", "-format", "%Wx%H:%T ", preview])
+  end
+
+  @tag :tmp_dir
   test "GIF previews retain animation and recover when only the first frame renders", %{tmp_dir: dir} do
     source = Path.join(dir, "animation.gif")
     preview = Path.join(dir, "preview.gif")
