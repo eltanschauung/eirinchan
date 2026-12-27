@@ -1003,11 +1003,20 @@ defmodule Eirinchan.Uploads do
   defp generate_thumbnail(source, destination, config, metadata, op?) do
     cond do
       image?(metadata) ->
-        with :ok <- generate_image_thumbnail(source, destination, config, op?),
-             :ok <- maybe_compress_jpeg_thumbnail(destination, config) do
-          if Map.get(metadata, :spoiler),
-            do: generate_spoiler_thumbnail(destination, config),
-            else: :ok
+        case render_image_preview(source, destination, config, metadata, op?) do
+          {:error, :upload_failed} = error ->
+            if animated_gif_thumb?(source, config) do
+              # Coalescing or blurring a full animation can exhaust the command budget.
+              # Retry only the preview, including the normal spoiler treatment.
+              Logger.warning("Animated GIF preview failed, retrying the first frame")
+              still = Map.put(config, :thumb_keep_animation_frames, 1)
+              render_image_preview(source, destination, still, metadata, op?)
+            else
+              error
+            end
+
+          result ->
+            result
         end
 
       video_extension?(metadata.ext) and get_in(config, [:webm, :use_ffmpeg]) ->
@@ -1020,6 +1029,15 @@ defmodule Eirinchan.Uploads do
 
       true ->
         generate_placeholder_thumbnail(destination, config, metadata)
+    end
+  end
+
+  defp render_image_preview(source, destination, config, metadata, op?) do
+    with :ok <- generate_image_thumbnail(source, destination, config, op?),
+         :ok <- maybe_compress_jpeg_thumbnail(destination, config) do
+      if Map.get(metadata, :spoiler),
+        do: generate_spoiler_thumbnail(destination, config),
+        else: :ok
     end
   end
 
@@ -1066,8 +1084,12 @@ defmodule Eirinchan.Uploads do
            ],
            stderr_to_stdout: true
          ) do
-      {_output, 0} -> :ok
-      _ -> {:error, :upload_failed}
+      {_output, 0} ->
+        :ok
+
+      {_output, status} ->
+        Logger.warning("GIF thumbnail conversion exited with status #{status}")
+        {:error, :upload_failed}
     end
   end
 
