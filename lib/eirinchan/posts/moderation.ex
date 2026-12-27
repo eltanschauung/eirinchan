@@ -187,7 +187,6 @@ defmodule Eirinchan.Posts.Moderation do
               board_id: nil,
               mod_user_id: moderator.id,
               ip_subnet: subnet,
-              user_agent: post.user_agent,
               reason:
                 "Subnet ban from post control on /#{board.uri}/ No. #{post.public_id || post.id}",
               active: true

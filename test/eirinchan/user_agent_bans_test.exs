@@ -69,7 +69,7 @@ defmodule Eirinchan.UserAgentBansTest do
              )
   end
 
-  test "B24 retains private authentication evidence and bans the recorded agent" do
+  test "B24 bans only the subnet and retains private authentication evidence" do
     board = board_fixture()
     moderator = moderator_fixture(%{role: "admin"})
 
@@ -96,7 +96,10 @@ defmodule Eirinchan.UserAgentBansTest do
     assert {:ok, %{ban: ban, event: event}} =
              Posts.ban_subnet_and_delete_files(board, post.public_id, moderator, config: config)
 
-    assert ban.user_agent == "Synthetic/1"
+    assert is_nil(ban.user_agent)
+    assert Bans.active_ban_for_request(board, "192.0.2.33", user_agent: "Other/1").id == ban.id
+    refute Bans.active_ban_for_request(board, "198.51.100.1", user_agent: "Synthetic/1")
+    assert event.user_agent == "Synthetic/1"
     assert event.auth_password == "synthetic-password"
     assert event.country_code == "ca"
     # Posts have second precision, while the grant retains microseconds.
