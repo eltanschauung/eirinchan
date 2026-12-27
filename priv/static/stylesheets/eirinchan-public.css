@@ -5,3 +5,90 @@ html,body{min-height:100%}div.boardlist{white-space:nowrap}#blotterContainer{mar
 #new-thread-form textarea[name=body],#new-thread-form [name=user_flag],#reply-form textarea[name=body],#reply-form [name=user_flag]{box-sizing:border-box;width:100%}
 body #quick-reply .quick-reply-split-row{align-items:stretch;display:flex;min-width:0;width:100%}body #quick-reply .quick-reply-grow-control{box-sizing:border-box;flex:1 1 0;min-width:0;width:auto}body #quick-reply .quick-reply-action{flex:0 0 auto;margin-left:0;margin-right:0}body #quick-reply input.quick-reply-action{display:block;max-width:none}body #quick-reply input.quick-reply-action,body #quick-reply .quick-reply-spoiler,body #quick-reply .quick-reply-spoiler>label{font-size:inherit}body #quick-reply .quick-reply-spoiler{align-items:center;display:inline-flex;white-space:nowrap}body #quick-reply .quick-reply-spoiler>input{margin-left:4px}
 .flag-page-preview{margin:1rem auto;text-align:center}.flag-page-preview .intro{margin:0}.flag-page-preview [data-flag-preview-error]{margin:.35rem 0}
+
+div.post.reply[id^="reply_"] {
+  max-width: 94%;
+}
+
+/* Post text follows normal word boundaries until a token cannot fit. */
+div.post:is(.op, .reply) > :is(.intro, .body),
+.files .fileinfo {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+@media (max-width: 48em) {
+  /* Count borders and both margins inside the available thread width. */
+  div.post.reply[id^="reply_"] {
+    --post-gap: 4px;
+    box-sizing: border-box;
+    margin-inline: var(--post-gap);
+    max-width: calc(100% - 2 * var(--post-gap));
+  }
+
+  /* Taper the desktop gutters down to the reply’s own padding at 360px. */
+  div.post.reply > div.body {
+    margin-inline-start: clamp(0px, 6vw - 1.35rem, 1.8em);
+    padding-inline-end: clamp(0px, 10vw - 2.25rem, 3em);
+  }
+
+  div.post.op {
+    padding-inline-start: clamp(4px, 4vw - 10px, 20px);
+    margin-inline-end: clamp(4px, 4vw - 10px, 20px);
+  }
+}
+
+@media (max-width: 32em) {
+  /* The opening thumbnail precedes its post. Reply thumbnails float inside. */
+  .files + div.post.op,
+  div.post.reply > .files ~ .body {
+    clear: left;
+  }
+
+  .files .fileinfo {
+    margin-inline: 4px;
+    padding-inline-end: 0;
+  }
+}
+
+@media (max-width: 26em) {
+  /* Override fixed inline image heights when the available width shrinks. */
+  .files .file .post-image {
+    box-sizing: border-box;
+    margin-inline: 0;
+    max-width: 100%;
+    height: auto !important;
+  }
+
+  /* Intrinsic input sizes must not set the minimum width of the page. */
+  :is(#new-thread-form, #reply-form) > table {
+    table-layout: fixed;
+    width: 100%;
+  }
+
+  :is(#new-thread-form, #reply-form) th {
+    width: 6em;
+    overflow-wrap: anywhere;
+  }
+
+  :is(#new-thread-form, #reply-form) :is(input, select, textarea) {
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+
+  img.board_image, div.banner {
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+
+  img.board_image {
+    aspect-ratio: 3 / 1;
+    height: auto !important;
+  }
+}
+
+/* Full-width pagination also needs space for its outer margins. */
+div.pages.pagination {
+  box-sizing: border-box;
+  max-width: calc(100% - 8px);
+}

@@ -308,7 +308,7 @@ div.post.reply {
   border-style: none solid solid none;
   border-color: #B7C5D9;
   display: inline-block;
-  max-width: 94%!important;
+  max-width: 94%;
 }
 
 span.trip {
