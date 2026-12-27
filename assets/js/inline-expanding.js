@@ -48,6 +48,48 @@
     return link.querySelector("img.full-image");
   }
 
+  function showImage(thumbnail, image) {
+    var start = window.getComputedStyle(thumbnail).width;
+    thumbnail.style.display = "none";
+    image.style.display = "";
+
+    if (!image.animate || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+      return;
+    }
+
+    // Animate the rendered width so the post grows with the image and max-width still applies.
+    var end = window.getComputedStyle(image).width;
+    if (parseFloat(start) > 0 && parseFloat(end) > parseFloat(start)) {
+      var animation = image.animate([{width: start}, {width: end}], {
+        duration: 300,
+        easing: "ease-out"
+      });
+      $(image).data("inlineAnimation", animation);
+    }
+  }
+
+  function restoreThumbnail(link, thumbnail) {
+    if (link.parentNode.className.indexOf("multifile") > -1) {
+      link.parentNode.style.width = $(link).data("width");
+    }
+
+    thumbnail.style.opacity = "";
+    thumbnail.style.display = "";
+    var image = fullImageElement(link);
+
+    if (image) {
+      var animation = $(image).data("inlineAnimation");
+      if (animation) animation.cancel();
+      $(image).removeData("inlineAnimation");
+      image.style.display = "none";
+      image.removeAttribute("src");
+    }
+
+    $(link).removeData("expanded");
+    delete link.dataset.liveMediaActive;
+    thumbnail.style.filter = "";
+  }
+
   function loadingQueue() {
     var maxImages = configuredMaxImages();
     var loading = 0;
@@ -75,15 +117,15 @@
 
         if ($(element).data("imageLoading") === "true") {
           $(element).data("imageLoading", "false");
-          clearTimeout(element.timeout);
+          $(fullImageElement(element)).off(".inlineExpand");
           loading -= 1;
+          update();
         }
       },
 
       add: function (element) {
         element.deferred = $.Deferred();
         element.deferred.done(function () {
-          var loadStarted = $.Deferred();
           var thumbnail = thumbnailElement(element);
           var image = fullImageElement(element);
 
@@ -94,30 +136,21 @@
             return;
           }
 
-          function onLoadStart(candidate) {
-            if (candidate.naturalWidth) {
-              loadStarted.resolve(candidate, thumbnail);
+          // Wait for pixels, not just dimensions, so slow downloads animate too.
+          $(image).one("load.inlineExpand error.inlineExpand", function (event) {
+            $(image).off(".inlineExpand");
+            $(element).data("imageLoading", "false");
+            loading -= 1;
+            if (event.type === "load") {
+              showImage(thumbnail, image);
             } else {
-              element.timeout = setTimeout(onLoadStart, 30, candidate);
+              restoreThumbnail(element, thumbnail);
             }
-          }
-
-          $(image).one("load", function () {
-            $.when(loadStarted).done(function () {
-              loading -= 1;
-              $(element).data("imageLoading", "false");
-              update();
-            });
+            update();
           });
 
-          loadStarted.done(function (loadedImage, originalThumbnail) {
-            originalThumbnail.style.display = "none";
-            loadedImage.style.display = "";
-          });
-
-          image.setAttribute("src", image.dataset.fullImageSrc || element.href);
           $(element).data("imageLoading", "true");
-          onLoadStart(image);
+          image.setAttribute("src", image.dataset.fullImageSrc || element.href);
         });
 
         if (loading < maxImages || maxImages === 0) {
@@ -187,22 +220,7 @@
           queue.remove(this);
           shouldScroll = event.target.className === "full-image";
 
-          if (this.parentNode.className.indexOf("multifile") > -1) {
-            this.parentNode.style.width = $(this).data("width");
-          }
-
-          thumbnail.style.opacity = "";
-          thumbnail.style.display = "";
-          image = fullImageElement(this);
-
-          if (image) {
-            image.style.display = "none";
-            image.removeAttribute("src");
-          }
-
-          $(this).removeData("expanded");
-          delete this.dataset.liveMediaActive;
-          delete thumbnail.style.filter;
+          restoreThumbnail(this, thumbnail);
 
           if (shouldScroll) {
             postBody = $(thumbnail).closest(".post");
