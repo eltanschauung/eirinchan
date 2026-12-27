@@ -48,6 +48,19 @@ defmodule Eirinchan.UploadsTest do
              Uploads.regenerate_thumbnail(source, preview, config, metadata, false)
   end
 
+  test "reply uploads convert WebP mislabeled as JPEG through the usual PNG pipeline" do
+    upload = Eirinchan.UploadsFixtures.animated_webp_upload_fixture("sample.jpg")
+    on_exit(fn -> File.rm(upload.path) end)
+    config = Eirinchan.Runtime.Config.compose()
+
+    assert {:ok, metadata} = Uploads.prepare(upload, config, op?: false)
+    on_exit(fn -> Uploads.cleanup_prepared(metadata) end)
+    assert metadata.source_ext == ".webp"
+    assert metadata.file_name == "sample.png"
+    assert metadata.file_type == "image/png"
+    assert File.exists?(metadata.staged_thumb_path)
+  end
+
   test "preflight failure diagnostics do not include filenames or file contents" do
     upload = raw_upload_fixture("private-filename.png", "not an image")
     on_exit(fn -> File.rm(upload.path) end)

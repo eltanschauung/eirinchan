@@ -9,6 +9,7 @@ defmodule Eirinchan.Uploads do
   alias Eirinchan.Command
   alias Eirinchan.Posts.Post
 
+  @signature_bytes 64
   @image_extensions [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".avif", ".heic"]
   @video_extensions [".webm", ".mp4"]
   @processed_extensions @image_extensions ++ @video_extensions
@@ -120,7 +121,7 @@ defmodule Eirinchan.Uploads do
     with :ok <- preflight_upload(upload, config, op?),
          {:ok, initial_metadata} <-
            stage(
-             describe_without_normalizing(upload, normalized_name, config),
+             describe_without_normalizing(upload, normalized_name, config, op?),
              :inspect,
              Path.extname(normalized_name) |> String.downcase()
            ),
@@ -185,7 +186,7 @@ defmodule Eirinchan.Uploads do
     with true <- allowed_extension?(ext, config, op?),
          :ok <- validate_upload_size_early(upload, config),
          {:ok, prefix} <- read_upload_prefix(upload.path),
-         true <- expected_file_signature?(ext, prefix) do
+         true <- permitted_signature?(ext, prefix, config, op?) do
       :ok
     else
       false when ext in @image_extensions -> {:error, :mime_exploit}
@@ -254,7 +255,7 @@ defmodule Eirinchan.Uploads do
   defp read_upload_prefix(path) do
     case File.open(path, [:read, :binary]) do
       {:ok, file} ->
-        result = IO.binread(file, 64)
+        result = IO.binread(file, @signature_bytes)
         File.close(file)
 
         case result do
@@ -265,6 +266,16 @@ defmodule Eirinchan.Uploads do
       {:error, _reason} ->
         {:error, :upload_failed}
     end
+  end
+
+  # Only consider a filename correction between two permitted image formats.
+  # The worker confirms the signature against the detected MIME before decoding.
+  defp permitted_signature?(ext, prefix, config, op?) do
+    expected_file_signature?(ext, prefix) or
+      (ext in @image_extensions and
+         Enum.any?(@image_extensions, fn candidate ->
+           expected_file_signature?(candidate, prefix) and allowed_extension?(candidate, config, op?)
+         end))
   end
 
   defp expected_file_signature?(".png", <<0x89, "PNG\r\n", 0x1A, "\n", _::binary>>), do: true
@@ -641,10 +652,31 @@ defmodule Eirinchan.Uploads do
     end
   end
 
-  defp describe_without_normalizing(%Plug.Upload{} = upload, normalized_name, config) do
-    with {:ok, digest} <- file_digest_metadata(upload.path) do
-      ext = normalized_name |> Path.extname() |> String.downcase()
-      file_type = detect_mime_type(upload.path, normalized_name)
+  defp checked_image_name(name, ext, prefix, file_type, config, op?) when ext in @image_extensions do
+    detected = canonical_extension_for_file_type(file_type)
+
+    cond do
+      expected_file_signature?(ext, prefix) ->
+        {:ok, name}
+
+      detected in @image_extensions and expected_file_signature?(detected, prefix) and
+          allowed_extension?(detected, config, op?) ->
+        {:ok, replace_extension(name, detected)}
+
+      true ->
+        {:error, :mime_exploit}
+    end
+  end
+
+  defp checked_image_name(name, _, _, _, _, _), do: {:ok, name}
+
+  defp describe_without_normalizing(%Plug.Upload{} = upload, normalized_name, config, op?) do
+    ext = normalized_name |> Path.extname() |> String.downcase()
+
+    with {:ok, digest} <- file_digest_metadata(upload.path),
+         file_type <- detect_mime_type(upload.path, normalized_name),
+         prefix <- binary_prefix(digest.prefix, @signature_bytes),
+         {:ok, name} <- checked_image_name(normalized_name, ext, prefix, file_type, config, op?) do
       normalized_ext = normalized_media_extension(ext, file_type)
       media_metadata = maybe_media_metadata(upload.path, file_type, normalized_ext, config)
 
@@ -652,7 +684,7 @@ defmodule Eirinchan.Uploads do
        %{
          binary: digest.prefix,
          ext: normalized_ext,
-         file_name: normalized_filename(normalized_name, config),
+         file_name: normalized_filename(name, config),
          file_size: digest.size,
          file_type: file_type,
          file_md5: digest.md5,
@@ -661,6 +693,7 @@ defmodule Eirinchan.Uploads do
          spoiler: false
        }}
     else
+      {:error, :mime_exploit} = error -> error
       {:error, _reason} -> {:error, :upload_failed}
     end
   end
