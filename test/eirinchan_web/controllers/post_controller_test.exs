@@ -1535,6 +1535,65 @@ defmodule EirinchanWeb.PostControllerTest do
     assert %{"error" => "Your post contains too many lines!"} = json_response(too_many_lines, 422)
   end
 
+  test "country-only links use the generic spam response", %{conn: conn} do
+    board =
+      board_fixture(%{
+        config_overrides: %{
+          block_country_url_only: true,
+          user_flag: true,
+          multiple_flags: true,
+          user_flags: %{"spc" => "Space"}
+        }
+      })
+
+    submit = fn flag, body ->
+      conn
+      |> put_req_header("referer", "http://www.example.com/#{board.uri}/index.html")
+      |> post(~p"/#{board.uri}/post", %{
+        "body" => body,
+        "user_flag" => flag,
+        "json_response" => "1",
+        "post" => "New Topic"
+      })
+    end
+
+    for {flag, body} <- [
+          {"country", "https://example.org"},
+          {" Country, country ", "  HTTP://example.org/one\n\t https://example.org/two?q=1  "}
+        ] do
+      assert %{"error_code" => "antispam", "error" => "Spam filter triggered."} =
+               submit.(flag, body) |> json_response(422)
+    end
+
+    refute Repo.exists?(from p in Post, where: p.board_id == ^board.id)
+    assert %{"id" => _} = submit.("country", "Read https://example.org") |> json_response(200)
+  end
+
+  test "URL-only posts remain allowed with additional flags or the filter disabled", %{conn: conn} do
+    for {enabled, flag} <- [{true, "country,spc"}, {false, "country"}] do
+      board =
+        board_fixture(%{
+          config_overrides: %{
+            block_country_url_only: enabled,
+            user_flag: true,
+            multiple_flags: true,
+            user_flags: %{"spc" => "Space"}
+          }
+        })
+
+      assert %{"id" => _} =
+               conn
+               |> put_req_header("referer", "http://www.example.com/#{board.uri}/index.html")
+               |> post(~p"/#{board.uri}/post", %{
+                 "body" => "https://example.org/#{board.uri}",
+                 "user_flag" => flag,
+                 "json_response" => "1",
+                 "post" => "New Topic"
+               })
+               |> json_response(200)
+    end
+  end
+
   test "posting rejects invalid user flags", %{conn: conn} do
     board =
       board_fixture(%{

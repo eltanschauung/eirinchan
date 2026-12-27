@@ -20,6 +20,9 @@ defmodule Eirinchan.Antispam do
     op? = is_nil(blank_to_nil(Map.get(attrs, "thread")))
 
     cond do
+      country_url_only?(attrs, body, config) ->
+        {:error, :antispam}
+
       too_many_links?(body, config) ->
         {:error, :toomanylinks}
 
@@ -605,6 +608,18 @@ defmodule Eirinchan.Antispam do
   defp truthy?("true"), do: true
   defp truthy?("yes"), do: true
   defp truthy?(_), do: false
+
+  defp country_url_only?(attrs, body, %{block_country_url_only: true, user_flag: true} = config)
+       when body != "" do
+    # Use the selection before "country" is resolved to a geographic code.
+    flags = Map.get(attrs, "user_flag", config.default_user_flag)
+
+    is_binary(flags) and
+      Regex.match?(~r/\A[\s,]*country(?:[\s,]+country)*[\s,]*\z/iu, flags) and
+      Enum.all?(String.split(body), &Regex.match?(~r/\A(?:(?:https?|ftp|irc):\/\/|www\.)[^\s<>"\x27]+\z/iu, &1))
+  end
+
+  defp country_url_only?(_, _, _), do: false
 
   defp too_many_links?(_body, %{markup_urls: false}), do: false
   defp too_many_links?(_body, %{max_links: nil}), do: false
