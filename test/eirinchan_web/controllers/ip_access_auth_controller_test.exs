@@ -33,6 +33,7 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
     html = get(conn, "/auth") |> html_response(200)
 
     assert html =~ "IP Access Auth"
+    assert html =~ "/auth/yotsuba.css"
     assert html =~ "Enter a password to gain access."
     refute html =~ "Theme"
     refute html =~ "Signed in as"
@@ -82,10 +83,88 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
     assert body =~ ~s(src="/js/auth-redirect.js")
     refute body =~ "setTimeout(function"
 
-    assert [%IpAccessEntry{ip: "127.0.0.0/24", password: stored, granted_at: %NaiveDateTime{}}] =
-             Eirinchan.Repo.all(IpAccessEntry)
+    assert [] == Eirinchan.Repo.all(IpAccessEntry)
+    assert [session] = Eirinchan.Repo.all(Eirinchan.AccessSession)
+    assert session.password == "LETMEIN"
+    assert session.ip == "127.0.0.1"
+    assert DateTime.diff(session.expires_at, session.authenticated_at) == 31_536_000
+    cookie = post_conn.resp_cookies["eirinchan_access"]
+    assert cookie.max_age == 31_536_000
+    assert cookie.http_only and cookie.same_site == "Lax"
+    refute cookie.value =~ "LETMEIN"
+    refute body =~ "LETMEIN"
+  end
 
-    assert stored == "LETMEIN"
+  test "a cookie follows the browser and never grants another client on its subnet", %{conn: conn} do
+    board = board_fixture(%{config_overrides: %{ipaccess: true, ipaccess_replies: false}})
+    auth = post(conn, "/auth", %{"password" => configured_password("door")})
+
+    submit = fn client ->
+      client
+      |> put_req_header("referer", "http://www.example.com/#{board.uri}/index.html")
+      |> post(~p"/#{board.uri}/post", %{
+        "body" => "test grant",
+        "json_response" => "1",
+        "post" => "New Topic"
+      })
+    end
+
+    assert %{"error_code" => "ipaccess"} = json_response(submit.(conn), 403)
+    moved = auth |> recycle() |> Map.put(:remote_ip, {192, 0, 2, 22})
+    assert %{"id" => _} = json_response(submit.(moved), 200)
+    assert [%{post_count: 1}] = Eirinchan.Repo.all(Eirinchan.AccessSession)
+    assert [%{auth_password: "door"}] = Eirinchan.Repo.all(Eirinchan.PostAuthContext)
+  end
+
+  test "gateway, feedback and preflight use the same cookie, including upload waits", %{
+    conn: conn
+  } do
+    board = board_fixture(%{config_overrides: %{ipaccess: true, ipaccess_time: 2}})
+    auth = post(conn, "/auth", %{"password" => configured_password("door")})
+    token = auth.resp_cookies["eirinchan_access"].value
+
+    gateway = fn value ->
+      Plug.Test.conn(:get, "/__goaway/api/ipaccess")
+      |> Map.put(:host, "localhost")
+      |> Plug.Test.put_req_cookie("eirinchan_access", value)
+      |> EirinchanWeb.Plugs.GoAwayApi.call([])
+    end
+
+    assert gateway.(token).status == 204
+    assert gateway.(String.duplicate("x", 43)).status == 403
+
+    feedback =
+      auth
+      |> recycle()
+      |> post("/feedback", %{"body" => "Cookie feedback works", "json_response" => "1"})
+
+    assert json_response(feedback, 200) == %{"status" => "ok"}
+    assert [_] = Eirinchan.Feedback.list_feedback()
+
+    check = fn ->
+      csrf = auth |> recycle() |> get("/csrf-token")
+
+      csrf
+      |> recycle()
+      |> put_req_header("x-csrf-token", json_response(csrf, 200)["csrf_token"])
+      |> post("/api/post/check", %{"board" => board.uri, "image_count" => "1"})
+    end
+
+    assert %{"error_code" => "ipaccess_time"} = json_response(check.(), 403)
+    old = DateTime.add(DateTime.utc_now(), -24, :hour)
+    Eirinchan.Repo.update_all(Eirinchan.AccessSession, set: [authenticated_at: old])
+    Eirinchan.AccessList.cleanup()
+    assert check.().status == 200
+  end
+
+  test "query parameters cannot supply passwords and failed passwords are not reflected", %{
+    conn: conn
+  } do
+    configured_password("door")
+    assert html_response(post(conn, "/auth?password=door", %{}), 422) =~ "Password is required."
+
+    refute html_response(post(conn, "/auth", %{"password" => "secret-input"}), 422) =~
+             "secret-input"
   end
 
   test "invalid passwords return validation feedback", %{conn: conn} do
@@ -198,6 +277,8 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
   test "successful authentication rejects unsafe referrers", %{conn: conn} do
     for referer <- [
           "https://attacker.example/phish",
+          "http://www.example.com//attacker.example/phish",
+          "/board/%2e%2e//attacker.example/phish",
           "//attacker.example/phish",
           "/\\attacker.example/phish",
           "http://user@www.example.com/phish"

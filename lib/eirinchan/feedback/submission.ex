@@ -36,7 +36,7 @@ defmodule Eirinchan.Feedback.Submission do
   def submit(attrs, request, opts \\ []) do
     # Do not use allowed?/1: globally disabled IP enforcement deliberately
     # allows browsing, but it does not establish an authenticated grant.
-    if AccessList.allowed_for_posting?(request.remote_ip) do
+    if AccessList.authorized?(request) do
       submit_authenticated(attrs, request, opts)
     else
       {:ok, nil}

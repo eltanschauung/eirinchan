@@ -3,6 +3,7 @@ defmodule Eirinchan.AccessList do
 
   import Ecto.Query
 
+  alias Eirinchan.AccessSession
   alias Eirinchan.IpAccessEntry
   alias Eirinchan.IpMatching
   alias Eirinchan.Repo
@@ -16,6 +17,15 @@ defmodule Eirinchan.AccessList do
   def enabled? do
     config().enabled
   end
+
+  def authorized?(%{access_session: %AccessSession{}}), do: true
+  def authorized?(request), do: allowed_for_posting?(request[:remote_ip] || request["remote_ip"])
+
+  def request_age(%{access_session: %AccessSession{} = session}, repo),
+    do: grant_age_seconds(session, repo)
+
+  def request_age(request, repo),
+    do: authentication_age_seconds(request[:remote_ip] || request["remote_ip"], repo: repo)
 
   def allowed?(ip) do
     cfg = config()
@@ -39,18 +49,6 @@ defmodule Eirinchan.AccessList do
     |> Enum.max_by(&NaiveDateTime.to_gregorian_seconds/1, fn -> nil end)
   end
 
-  def granted_within_hours?(ip, hours) when is_integer(hours) and hours > 0 do
-    case most_recent_granted_at(ip) do
-      %NaiveDateTime{} = granted_at ->
-        NaiveDateTime.diff(current_timestamp(), granted_at, :second) < hours * 60 * 60
-
-      nil ->
-        false
-    end
-  end
-
-  def granted_within_hours?(_ip, _hours), do: false
-
   def ip_matches_access_list?(ip, entries) do
     ip_matches_access_list(ip, entries)
   end
@@ -61,6 +59,29 @@ defmodule Eirinchan.AccessList do
 
   def entries(cfg \\ config()) do
     List.wrap(cfg.entries) ++ stored_entries()
+  end
+
+  # Read legacy rows in place. A report must never create a browser grant.
+  def admin_page(page) do
+    limit = 100
+
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT ip, country_code, password, kind, granted FROM (
+          SELECT ip, country_code, password, 'Cookie' AS kind, authenticated_at AS granted, digest AS sort_key
+          FROM access_sessions WHERE expires_at > timezone('UTC', now())
+          UNION ALL
+          SELECT ip, country_code, password, 'Legacy subnet', COALESCE(authenticated_at,
+            timezone('UTC', granted_at AT TIME ZONE current_setting('TimeZone'))), NULL
+          FROM ip_access_entries
+        ) entries
+        ORDER BY granted DESC NULLS LAST, ip, sort_key
+        LIMIT $1 OFFSET $2
+        """,
+        [limit + 1, (page - 1) * limit], log: false)
+
+    {Enum.take(rows, limit), length(rows) > limit}
   end
 
   def stored_entries do
@@ -233,6 +254,7 @@ defmodule Eirinchan.AccessList do
               is_nil(e.granted_at)
       )
 
+    repo.delete_all(from s in AccessSession, where: s.expires_at <= ^now)
     {unused, _} = prune_unused(Keyword.put(opts, :now, now))
     %{expired: expired, unused: unused}
   end
@@ -251,6 +273,10 @@ defmodule Eirinchan.AccessList do
 
   # Called inside the post transaction, before any allocation or publication.
   # Row locks serialize posting against grant refresh and unused-grant pruning.
+  def lock_post_grant(%{access_session: %AccessSession{} = session}, repo) do
+    AccessSession.lock_session(session, repo) || repo.rollback(:ipaccess)
+  end
+
   def lock_post_grant(request, repo) do
     ip = request[:remote_ip] || request["remote_ip"]
 
@@ -273,8 +299,13 @@ defmodule Eirinchan.AccessList do
   def record_successful_post(nil, _post, _request, _config, _repo), do: :ok
 
   def record_successful_post(entry, post, request, config, repo) do
-    {1, _} =
-      repo.update_all(from(e in IpAccessEntry, where: e.ip == ^entry.ip), inc: [post_count: 1])
+    target =
+      case entry do
+        %AccessSession{} -> from s in AccessSession, where: s.digest == ^entry.digest
+        %IpAccessEntry{} -> from e in IpAccessEntry, where: e.ip == ^entry.ip
+      end
+
+    {1, _} = repo.update_all(target, [inc: [post_count: 1]], log: false)
 
     snapshot = %{
       post_id: post.id,

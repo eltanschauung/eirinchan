@@ -430,6 +430,35 @@ defmodule EirinchanWeb.ManagePageController do
     end
   end
 
+  def ipauth(conn, params) do
+    with {:ok, moderator} <- ensure_admin(conn) do
+      page =
+        case params["page"] do
+          number when is_binary(number) and byte_size(number) <= 6 ->
+            case Integer.parse(number) do
+              {n, ""} when n > 0 -> n
+              _ -> 1
+            end
+
+          _ ->
+            1
+        end
+
+      {entries, more?} = Eirinchan.AccessList.admin_page(page)
+
+      conn
+      |> put_resp_header("cache-control", "private, no-store")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> render(:ipauth, moderator: moderator, entries: entries, page: page, more?: more?)
+    else
+      {:error, :unauthorized} ->
+        redirect(conn, to: ~p"/manage/login")
+
+      {:error, :forbidden} ->
+        render_dashboard_error(conn, "Administrator access required.", %{}, :forbidden)
+    end
+  end
+
   def posting(conn, _params) do
     with {:ok, moderator} <- ensure_admin(conn) do
       render(conn, :posting,

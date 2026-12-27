@@ -27,7 +27,7 @@ defmodule Eirinchan.Posts.Validation do
 
   def validate_multi_upload(multi_op?, request) do
     if multi_op? and AccessList.enabled?() and
-         not AccessList.allowed?(request[:remote_ip] || request["remote_ip"]),
+         not AccessList.authorized?(request),
        do: {:error, :access_list},
        else: :ok
   end
@@ -111,7 +111,7 @@ defmodule Eirinchan.Posts.Validation do
         {:error, :file_required}
 
       op? and length(entries) > 1 and AccessList.enabled?() and
-          not AccessList.allowed?(request[:remote_ip] || request["remote_ip"]) ->
+          not AccessList.authorized?(request) ->
         {:error, :access_list}
 
       entries == [] ->

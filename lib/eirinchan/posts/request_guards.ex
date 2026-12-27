@@ -58,7 +58,7 @@ defmodule Eirinchan.Posts.RequestGuards do
       ip_nulling_flag_bypass?(attrs, config) ->
         :ok
 
-      AccessList.allowed_for_posting?(request[:remote_ip] || request["remote_ip"]) ->
+      AccessList.authorized?(request) ->
         :ok
 
       true ->
@@ -89,9 +89,7 @@ defmodule Eirinchan.Posts.RequestGuards do
         if Keyword.has_key?(opts, :grant),
           do: AccessList.grant_age_seconds(Keyword.get(opts, :grant), repo),
           else:
-            AccessList.authentication_age_seconds(request[:remote_ip] || request["remote_ip"],
-              repo: repo
-            )
+            AccessList.request_age(request, repo)
 
       if is_integer(seconds) and seconds >= hours * 3600, do: :ok, else: {:error, :ipaccess_time}
     else
@@ -262,7 +260,6 @@ defmodule Eirinchan.Posts.RequestGuards do
 
   defp validate_ipaccess_imagelim(attrs, request, config) do
     hours = Map.get(config, :ipaccess_imagelim, 0)
-    remote_ip = request[:remote_ip] || request["remote_ip"]
 
     cond do
       not is_integer(hours) or hours <= 0 ->
@@ -271,11 +268,11 @@ defmodule Eirinchan.Posts.RequestGuards do
       not uploaded_image?(attrs) ->
         :ok
 
-      AccessList.granted_within_hours?(remote_ip, hours) ->
-        {:error, :ipaccess_imagelim}
-
       true ->
-        :ok
+        case AccessList.request_age(request, Repo) do
+          age when is_integer(age) and age < hours * 3600 -> {:error, :ipaccess_imagelim}
+          _ -> :ok
+        end
     end
   end
 

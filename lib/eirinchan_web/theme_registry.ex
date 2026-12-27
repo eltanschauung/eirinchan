@@ -7,14 +7,13 @@ defmodule EirinchanWeb.ThemeRegistry do
                           "style.css",
                           "contrast.css",
                           "feedback.css",
-                          "ipaccessauth.css",
                           "search.css",
                           "bluearchive.css",
                           "leiheng.css",
                           "eirinchan-public.css",
                           "eirinchan-mod.css"
                         ])
-  @hidden_public_names MapSet.new(["contrast", "feedback", "ipaccessauth"])
+  @hidden_public_names MapSet.new(["contrast", "feedback"])
   @preferred_public_order [
     "default",
     "vichan",
@@ -66,7 +65,6 @@ defmodule EirinchanWeb.ThemeRegistry do
     },
     "contrast" => %{label: "Contrast", stylesheet: "/stylesheets/contrast.css"},
     "feedback" => %{label: "Feedback", stylesheet: "/stylesheets/feedback.css"},
-    "ipaccessauth" => %{label: "IpAccessAuth", stylesheet: "/auth/yotsuba.css"},
     "aya" => %{label: "Aya", stylesheet: "/stylesheets/aya.css"},
     "cirno" => %{label: "Cirno Blue", stylesheet: "/stylesheets/cirno.css"},
     "christmas" => %{

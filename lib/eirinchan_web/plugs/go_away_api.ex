@@ -47,7 +47,7 @@ defmodule EirinchanWeb.Plugs.GoAwayApi do
   defp serve_ip_access(conn, opts) do
     allowed? = Keyword.get(opts, :allowed?, &AccessList.allowed_for_posting?/1)
     remote_ip = RequestMeta.effective_remote_ip(conn)
-    status = if allowed?.(remote_ip), do: 204, else: 403
+    status = if EirinchanWeb.AccessCookie.read(conn) || allowed?.(remote_ip), do: 204, else: 403
     send_empty(conn, status)
   rescue
     _error -> send_empty(conn, 503)

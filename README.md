@@ -226,27 +226,38 @@ leave that field blank rather than guessing. IP-less posts can use an agent-only
 ban. B24 requires a stored IP or subnet and bans only the subnet. It keeps the
 User-Agent in the private moderation record.
 
-IP-access grants store the supplied plaintext password and up to ten distinct
-User-Agents in private database fields. Authentication with the same network and
-password is idempotent: it appends a new agent if space remains, without resetting
-authentication age, expiry or post count. A different password starts a fresh
-grant on the same network row. Legacy HMAC values are recovered only from known
-private plaintext passwords; unmatched password metadata is cleared, not the
-grant. Configured passwords must be plaintext; admin and post-deletion credential
-hashing is unrelated and remains unchanged. Never publish runtime settings,
-database dumps or these private values. Ordinary HTTP logging still redacts them.
+## IPAuth
+
+Fresh installations include `/auth` and its standalone stylesheet. Set
+`ip_access_passwords` to a list of shared access codes in instance settings.
+The empty default accepts no code. Enable `ipaccess` on boards that require
+access to post. Configure the form with `ip_access_auth.auth_path`, `title`
+and `message`. Older theme selections are ignored.
+
+A successful login sets a host-only, HttpOnly, SameSite=Lax cookie for 365 days.
+Production requires HTTPS. The server stores a digest of the random token and
+checks expiry independently. Changing networks keeps the grant. Signing in
+again rotates the token and renews expiry. The same code preserves the image
+wait and post count. A different code starts a new wait. Removing a configured
+code prevents new logins. Existing cookies remain valid until expiry or removal
+of their server-side session.
+
+Administrators can review **IPAuth entries** at `/manage/ipauth`. Protect this
+page, database and backups as credentials. The table includes the sign-in IP,
+country and actual access code. Legacy grants retain the original subnet and
+use historical country data when available. A legacy subnet still grants
+access within its range until it expires. New logins never extend that range.
+The `grant_ttl_hours` and twelve-hour unused grant cleanup apply only to legacy
+entries. Static access list exceptions retain their existing behavior.
 
 `ipaccess_time` defaults to `0` (disabled). A positive number requires that many
 hours of IP-access authentication before uploading images, including images
 identified after media decoding. Posts passing the existing flag-length bypass
 (`user_flag` enabled and `ip_nulling_flags` met) skip this wait at both checks,
-even without an IP-access grant. Re-authenticating does not restart the wait.
+even without an IP-access grant. Signing in again with the same cookie and code preserves the wait.
 Text-only posting retains its usual permissions. Blocked uploads show an alert
 and do not create a post. Each successfully committed post increments the matched
-grant's `post_count`; rejected or rolled-back posts do not. A minute worker prunes
-grants older than twelve hours with zero posts, as well as normally expired grants.
-Existing grants get a twelve-hour activity-tracking grace period on upgrade;
-historical posts are not scanned or attributed speculatively.
+grant's `post_count`; rejected or rolled-back posts do not. A minute worker removes expired grants and prunes unused legacy entries.
 
 ## Security
 

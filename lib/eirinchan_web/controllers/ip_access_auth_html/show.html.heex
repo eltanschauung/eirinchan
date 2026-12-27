@@ -4,12 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=yes" />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <title><%= @title %></title>
-    <link rel="icon" type="image/x-icon" href={EirinchanWeb.Layouts.versioned_asset("/auth/favicon.ico", @asset_version)} />
+    <title>{@title}</title>
     <link
-      :if={@theme_stylesheet}
+      rel="icon"
+      type="image/x-icon"
+      href={EirinchanWeb.Layouts.versioned_asset("/auth/favicon.ico", @asset_version)}
+    />
+    <link
       rel="stylesheet"
-      href={EirinchanWeb.Layouts.versioned_asset(@theme_stylesheet, @asset_version)}
+      href={EirinchanWeb.Layouts.versioned_asset("/auth/yotsuba.css", @asset_version)}
     />
     <style>
       body {
@@ -67,44 +70,38 @@
     </style>
   </head>
   <body data-redirect-url={if @success, do: @redirect_url}>
-    <img src={EirinchanWeb.Layouts.versioned_asset("/auth/authlanding2.png", @asset_version)} />
-    <p><%= @message %></p>
-    <div class="password-form" autocomplete="off">
-      <form action={@auth_path} method="post" autocomplete="off">
+    <img
+      alt=""
+      src={EirinchanWeb.Layouts.versioned_asset("/auth/authlanding2.png", @asset_version)}
+    />
+    <p>{@message}</p>
+    <div class="password-form">
+      <form action={@auth_path} method="post">
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+        <input type="hidden" name="return_to" value={@redirect_url} />
         <input
-          name="disable-pwd-mgr-1"
           type="password"
-          id="disable-pwd-mgr-1"
-          style="display: none;"
-          value="disable-pwd-mgr-1"
+          name="password"
+          aria-label="Password"
+          maxlength="1024"
+          required
+          autocomplete="current-password"
         />
-        <input
-          name="disable-pwd-mgr-2"
-          type="password"
-          id="disable-pwd-mgr-2"
-          style="display: none;"
-          value="disable-pwd-mgr-2"
-        />
-        <input
-          name="disable-pwd-mgr-3"
-          type="password"
-          id="disable-pwd-mgr-3"
-          style="display: none;"
-          value="disable-pwd-mgr-3"
-        />
-        <input type="password" name="password" value={@entered_password} />
         <button type="submit">Enter</button>
       </form>
     </div>
 
     <p :if={@success}>Access granted.</p>
-    <p :if={@error} class="error-message"><%= @error %></p>
+    <p :if={@error} class="error-message">{@error}</p>
 
     <br />
     <div
       id="redirectHandle"
-      style={if @success, do: "text-align:center;visibility:visible", else: "text-align:center;visibility:hidden"}
+      style={
+        if @success,
+          do: "text-align:center;visibility:visible",
+          else: "text-align:center;visibility:hidden"
+      }
     >
       <p2>Correct. Not being redirected? Click <a href={@redirect_url}>Here</a>.</p2>
     </div>
@@ -114,6 +111,11 @@
       <p2>Performance &amp; Security by 無下限</p2>
     </div>
 
-    <script :if={@success} defer src={EirinchanWeb.Layouts.versioned_asset("/js/auth-redirect.js", @asset_version)}></script>
+    <script
+      :if={@success}
+      defer
+      src={EirinchanWeb.Layouts.versioned_asset("/js/auth-redirect.js", @asset_version)}
+    >
+    </script>
   </body>
 </html>
