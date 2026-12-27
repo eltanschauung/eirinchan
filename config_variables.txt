@@ -124,6 +124,7 @@ Canonical keys
 - filters
 - max_threads_per_hour
 - duplicate_post_window_minutes
+- block_country_url_only
 - markup_urls
 - max_links
 - duplicate_thread_window_hours
@@ -433,6 +434,7 @@ Deprecated alias keys also accepted
 - maxThreadsPerHour
 - duplicatePostWindowMinutes
 - duplicateThreadWindowHours
+- blockCountryUrlOnly
 - markupUrls
 - maxLinks
 - boardSearch
