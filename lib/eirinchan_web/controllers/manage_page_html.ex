@@ -9,6 +9,37 @@ defmodule EirinchanWeb.ManagePageHTML do
 
   embed_templates "manage_page_html/*"
 
+  attr :form, :map, required: true
+
+  def ban_user_agent_field(assigns) do
+    ~H"""
+    <tr>
+      <th><label for="user_agent">User-Agent</label></th>
+      <td>
+        <input
+          type="checkbox"
+          id="ban_user_agent"
+          name="ban_user_agent"
+          value="1"
+          aria-label="Ban this User-Agent"
+          checked={@form["ban_user_agent"]}
+          data-toggle-disabled-target="#user_agent"
+        />
+        <input
+          type="text"
+          name="user_agent"
+          id="user_agent"
+          size="60"
+          maxlength="1024"
+          value={@form["user_agent"]}
+          disabled={!@form["ban_user_agent"]}
+        />
+        <span class="unimportant">Exact match, independent of IP. Shared browser strings may affect other users.</span>
+      </td>
+    </tr>
+    """
+  end
+
   attr :post, :map, required: true
   attr :board, :map, required: true
   attr :thread, :map, required: true

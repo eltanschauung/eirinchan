@@ -24,13 +24,7 @@
           <% end %>
         </td>
       </tr>
-      <tr>
-        <th><label for="user_agent">User-Agent</label></th>
-        <td>
-          <input type="text" name="user_agent" id="user_agent" size="60" maxlength="1024" value={@params["user_agent"]} />
-          <span class="unimportant">Exact match, independent of IP. Shared browser strings may affect other users. Blank for IP-only.</span>
-        </td>
-      </tr>
+      <.ban_user_agent_field form={@params} />
       <tr>
         <th><label for="reason">Reason</label></th>
         <td>

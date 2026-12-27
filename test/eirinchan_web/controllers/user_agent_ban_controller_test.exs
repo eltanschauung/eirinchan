@@ -3,7 +3,7 @@ defmodule EirinchanWeb.UserAgentBanControllerTest do
   import Ecto.Query
   alias Eirinchan.{Bans, Posts, Repo}
 
-  test "post ban options default to its recorded agent and allow IP-only bans", %{conn: conn} do
+  test "post bans require explicit opt-in to match the prefilled User-Agent", %{conn: conn} do
     moderator = moderator_fixture(%{role: "admin"})
     board = board_fixture()
     post = thread_fixture(board)
@@ -14,26 +14,32 @@ defmodule EirinchanWeb.UserAgentBanControllerTest do
 
     path = "/manage/boards/#{board.uri}/posts/#{post.public_id}/ban/browser"
     page = conn |> login_moderator(moderator) |> get(path) |> html_response(200)
-    assert page =~ ~s(name="user_agent")
+    doc = Floki.parse_document!(page)
+    assert [_] = Floki.find(doc, "#ban_user_agent:not([checked]) + #user_agent[disabled]")
     assert page =~ ~s(value="Synthetic/1")
 
     result =
       conn
       |> recycle()
       |> login_moderator(moderator)
-      |> post(path, %{"board" => "*", "reason" => "test"})
+      |> post(path, %{"board" => "*", "reason" => "test", "user_agent" => "Synthetic/1"})
 
     assert redirected_to(result)
-    assert [%{user_agent: "Synthetic/1"}] = Bans.list_bans()
+    assert [%{user_agent: nil}] = Bans.list_bans()
 
     result =
       conn
       |> recycle()
       |> login_moderator(moderator)
-      |> post(path, %{"board" => "*", "reason" => "test", "user_agent" => ""})
+      |> post(path, %{
+        "board" => "*",
+        "reason" => "test",
+        "ban_user_agent" => "1",
+        "user_agent" => "Synthetic/1"
+      })
 
     assert redirected_to(result)
-    assert Enum.any?(Bans.list_bans(), &is_nil(&1.user_agent))
+    assert Enum.any?(Bans.list_bans(), &(&1.user_agent == "Synthetic/1"))
   end
 
   test "a User-Agent match on another IP gets the ordinary ban response", %{conn: conn} do
