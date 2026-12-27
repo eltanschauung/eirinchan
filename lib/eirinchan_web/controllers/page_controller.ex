@@ -210,7 +210,7 @@ defmodule EirinchanWeb.PageController do
     watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn, summaries: true)
 
     render(
-      conn,
+      put_resp_header(conn, "cache-control", "private, no-store"),
       :watcher,
       Keyword.merge(
         PublicControllerHelpers.public_page_assigns(conn, "active-page", "watcher",
@@ -826,7 +826,7 @@ defmodule EirinchanWeb.PageController do
   end
 
   defp thread_watcher_path(summary, board_configs) do
-    config = Map.get(board_configs, summary.board_uri, Settings.current_instance_config())
+    config = Map.get_lazy(board_configs, summary.board_uri, &Settings.current_instance_config/0)
 
     ThreadPaths.preferred_thread_path_from_public_id(
       summary.board_uri,
@@ -837,10 +837,16 @@ defmodule EirinchanWeb.PageController do
     )
   end
 
+  defp watcher_summaries(%{summaries: []}), do: []
+
   defp watcher_summaries(%{summaries: summaries}) when is_list(summaries) do
+    watched = MapSet.new(summaries, & &1.board_uri)
+    config = Settings.current_instance_config()
+
     board_configs =
-      Boards.list_boards()
-      |> Map.new(fn board -> {board.uri, board_config(board)} end)
+      for board <- Boards.list_boards(), MapSet.member?(watched, board.uri), into: %{} do
+        {board.uri, BoardRuntime.board_config(board, nil, instance_config: config)}
+      end
 
     Enum.map(summaries, fn summary ->
       thread_path = thread_watcher_path(summary, board_configs)

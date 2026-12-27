@@ -1,62 +1,44 @@
 (function () {
   "use strict";
 
-  var state = {
-    watcherTab: null,
-    watcherContent: null,
-    fragmentRequest: null,
-    fragmentRefreshQueued: false,
-    pending: Object.create(null),
-    optionsHookInstalled: false
-  };
+  if (window.EirinchanWatcher) return;
+
+  const controls = "[data-thread-watch]";
+  const threads = ".thread[data-thread-id]";
+  const pending = new Set();
+  const seenRequests = new Map();
+  let writes = Promise.resolve();
+  let revision = 0;
+  let refresh = null;
+  let tab = null;
 
   function translate(message) {
     return typeof window._ === "function" ? window._(message) : message;
   }
 
-  function integer(value, fallback) {
-    var parsed = parseInt(value, 10);
-    return isNaN(parsed) ? fallback : parsed;
-  }
-
   function dispatch(name, detail) {
-    var event;
-
-    if (typeof window.CustomEvent === "function") {
-      event = new CustomEvent(name, { detail: detail });
-    } else {
-      event = document.createEvent("CustomEvent");
-      event.initCustomEvent(name, false, false, detail);
-    }
-
-    document.dispatchEvent(event);
-
-    if (window.jQuery) {
-      window.jQuery(document).trigger(name, [detail]);
-    }
+    document.dispatchEvent(new CustomEvent(name, {detail}));
+    if (window.jQuery) window.jQuery(document).trigger(name, [detail]);
   }
 
   function csrfToken(trigger) {
-    var form = trigger && trigger.closest ? trigger.closest("form") : null;
-    var field =
-      (form && form.querySelector('input[name="_csrf_token"]')) ||
+    const form = trigger && trigger.closest("form");
+    const field = form?.querySelector('input[name="_csrf_token"]') ||
       document.querySelector('meta[name="csrf-token"]') ||
       document.querySelector('input[name="_csrf_token"]');
-
-    if (!field) {
-      return null;
-    }
-
-    return field.content || field.value || null;
+    return field && (field.content || field.value);
   }
 
-  function metricsFrom(source) {
-    source = source || {};
+  function count(value) {
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  }
 
+  function metricsFrom(source = {}) {
     return {
-      watcher_count: integer(source.watcher_count, 0),
-      watcher_unread_count: integer(source.watcher_unread_count, 0),
-      watcher_you_count: integer(source.watcher_you_count, 0)
+      watcher_count: count(source.watcher_count),
+      watcher_unread_count: count(source.watcher_unread_count),
+      watcher_you_count: count(source.watcher_you_count)
     };
   }
 
@@ -69,7 +51,7 @@
   }
 
   function currentMetrics() {
-    var dataset = document.body && document.body.dataset ? document.body.dataset : {};
+    const dataset = document.body?.dataset || {};
 
     return metricsFrom({
       watcher_count: dataset.watcherCount || window.watcher_count,
@@ -79,9 +61,9 @@
   }
 
   function updateMetrics(source) {
-    var metrics = metricsFrom(source);
-    var body = document.body;
-    var link = document.getElementById("watcher-link");
+    const metrics = metricsFrom(source);
+    const body = document.body;
+    const link = document.getElementById("watcher-link");
 
     window.watcher_count = metrics.watcher_count;
     window.watcher_unread_count = metrics.watcher_unread_count;
@@ -94,7 +76,7 @@
     }
 
     if (link) {
-      var label =
+      const label =
         translate("Watcher") +
         (metrics.watcher_count > 0 ? " (" + metrics.watcher_count + ")" : "");
 
@@ -110,643 +92,298 @@
     return metrics;
   }
 
-  function elementBoardUri(element) {
-    if (!element) {
-      return window.board_name || "";
-    }
-
-    if (element.dataset && element.dataset.board) {
-      return element.dataset.board;
-    }
-
-    var container = element.closest ? element.closest("[data-board]") : null;
-    if (container && container.dataset) {
-      return container.dataset.board || "";
-    }
-
-    return window.board_name || "";
-  }
-
-  function elementThreadId(element) {
-    if (!element) {
-      return "";
-    }
-
-    if (element.dataset && element.dataset.threadId) {
-      return String(element.dataset.threadId);
-    }
-
-    var container = element.closest ? element.closest("[data-thread-id]") : null;
-    if (container && container.dataset) {
-      return String(container.dataset.threadId || "");
-    }
-
-    return "";
-  }
-
-  function sameThread(element, boardUri, threadId) {
-    return (
-      elementBoardUri(element) === String(boardUri || "") &&
-      elementThreadId(element) === String(threadId || "")
-    );
-  }
-
-  function eachThreadControl(boardUri, threadId, callback) {
-    Array.prototype.forEach.call(document.querySelectorAll("[data-thread-watch]"), function (control) {
-      if (sameThread(control, boardUri, threadId)) {
-        callback(control);
-      }
-    });
-  }
-
-  function eachThreadContainer(boardUri, threadId, callback) {
-    Array.prototype.forEach.call(
-      document.querySelectorAll(".thread[data-thread-id]"),
-      function (thread) {
-        if (sameThread(thread, boardUri, threadId)) {
-          callback(thread);
-        }
-      }
-    );
-  }
-
-  function setControlWatched(control, watched) {
-    control.dataset.watched = watched ? "true" : "false";
-
-    if (control.classList.contains("watch-thread-link")) {
-      control.classList.toggle("watched", watched);
-      control.title = (watched ? translate("Unwatch") : translate("Watch")) + " Thread";
-    } else {
-      control.textContent = watched ? "[" + translate("Unwatch") + "]" : "[" + translate("Watch") + "]";
-    }
-  }
-
-  function syncThread(boardUri, threadId, watched) {
-    eachThreadControl(boardUri, threadId, function (control) {
-      setControlWatched(control, watched);
-    });
-
-    eachThreadContainer(boardUri, threadId, function (thread) {
-      thread.dataset.watched = watched ? "true" : "false";
-    });
-
-    dispatch("watcher:changed", {
-      board: boardUri,
-      thread_id: integer(threadId, threadId),
-      watched: !!watched
-    });
-  }
-
-  function pendingKey(boardUri, threadId) {
-    return encodeURIComponent(boardUri) + ":" + encodeURIComponent(threadId);
-  }
-
-  function setPending(boardUri, threadId, pending) {
-    var key = pendingKey(boardUri, threadId);
-
-    if (pending) {
-      state.pending[key] = true;
-    } else {
-      delete state.pending[key];
-    }
-
-    eachThreadControl(boardUri, threadId, function (control) {
-      if (pending) {
-        control.dataset.pending = "true";
-        control.setAttribute("aria-busy", "true");
-      } else {
-        delete control.dataset.pending;
-        control.removeAttribute("aria-busy");
-      }
-    });
-  }
-
-  function isPending(boardUri, threadId) {
-    return !!state.pending[pendingKey(boardUri, threadId)];
-  }
-
-  function watcherUrl(boardUri, threadId) {
-    return "/watcher/" + encodeURIComponent(boardUri) + "/" + encodeURIComponent(threadId);
-  }
-
-  function jsonRequest(url, options) {
-    var requestOptions = options || {};
-    requestOptions.credentials = "same-origin";
-    requestOptions.headers = requestOptions.headers || {};
-    requestOptions.headers.Accept = "application/json";
-    requestOptions.headers["X-Requested-With"] = "XMLHttpRequest";
-
-    return fetch(url, requestOptions).then(function (response) {
-      if (!response.ok) {
-        var error = new Error("watcher request failed");
-        error.status = response.status;
-        throw error;
-      }
-
-      return response.text().then(function (text) {
-        if (!text) {
-          return {};
-        }
-
-        try {
-          return JSON.parse(text);
-        } catch (_error) {
-          var parseError = new Error("invalid watcher response");
-          parseError.status = response.status;
-          throw parseError;
-        }
-      });
-    });
-  }
-
-  function ensureWatcherTab() {
-    if (!(window.Options && Options.get_tab && Options.add_tab)) {
-      return null;
-    }
-
-    var tab = Options.get_tab("watcher") || Options.add_tab("watcher", "eye", translate("Watcher"));
-    var content = document.getElementById("watcher-tab-content");
-
-    if (!content) {
-      content = document.createElement("div");
-      content.id = "watcher-tab-content";
-      content.innerHTML = '<div class="watcher-loading">' + translate("Loading...") + "</div>";
-
-      if (tab.content && tab.content.append) {
-        tab.content.append(content);
-      } else if (tab.content && tab.content[0]) {
-        tab.content[0].appendChild(content);
-      }
-    }
-
-    state.watcherTab = tab;
-    state.watcherContent = content;
-
-    var webmTab = Options.get_tab("webm");
-    if (webmTab && webmTab.icon && tab.icon && tab.icon.insertAfter) {
-      tab.icon.insertAfter(webmTab.icon);
-    }
-
-    installOptionsHook();
-    return tab;
-  }
-
-  function watcherTabActive() {
-    var tab = state.watcherTab || ensureWatcherTab();
-
-    if (!tab || !tab.icon) {
-      return false;
-    }
-
-    if (typeof tab.icon.hasClass === "function") {
-      return tab.icon.hasClass("active");
-    }
-
-    var icon = tab.icon[0] || tab.icon;
-    return !!(icon && icon.classList && icon.classList.contains("active"));
-  }
-
-  function initFragment(root) {
-    if (
-      root &&
-      window.EirinchanFrontend &&
-      typeof window.EirinchanFrontend.initFragment === "function"
-    ) {
-      window.EirinchanFrontend.initFragment(root, { reason: "watcher-refresh" });
-    }
-  }
-
-  function finishFragmentRequest(request) {
-    if (state.fragmentRequest === request) {
-      state.fragmentRequest = null;
-    }
-
-    if (state.fragmentRefreshQueued) {
-      state.fragmentRefreshQueued = false;
-      refreshWatcherTab().catch(function () {});
-    }
-  }
-
-  function refreshWatcherTab(options) {
-    var settings = options || {};
-    ensureWatcherTab();
-
-    if (!state.watcherContent) {
-      return Promise.resolve(null);
-    }
-
-    if (state.fragmentRequest) {
-      if (settings.queue !== false) {
-        state.fragmentRefreshQueued = true;
-      }
-
-      return state.fragmentRequest;
-    }
-
-    var request = fetch("/watcher/fragment", {
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: {
-        Accept: "text/html",
-        "Cache-Control": "no-cache",
-        "X-Requested-With": "XMLHttpRequest"
-      }
-    })
-      .then(function (response) {
-        if (!response.ok) {
-          var error = new Error("watcher fragment failed");
-          error.status = response.status;
-          throw error;
-        }
-
-        updateMetrics(metricsFromResponse(response));
-        return response.text();
-      })
-      .then(function (html) {
-        state.watcherContent.innerHTML = html;
-        initFragment(state.watcherContent);
-        return html;
-      })
-      .catch(function (error) {
-        if (!settings.silent) {
-          state.watcherContent.innerHTML =
-            '<div class="post reply watcher-entry"><p class="body">' +
-            translate("Watcher refresh failed.") +
-            "</p></div>";
-        }
-
-        throw error;
-      });
-
-    state.fragmentRequest = request;
-
-    request.then(
-      function () {
-        finishFragmentRequest(request);
-      },
-      function () {
-        finishFragmentRequest(request);
-      }
-    );
-
-    return request;
-  }
-
-  function installOptionsHook() {
-    if (
-      state.optionsHookInstalled ||
-      !(window.Options && typeof Options.select_tab === "function")
-    ) {
-      return;
-    }
-
-    state.optionsHookInstalled = true;
-    var originalSelectTab = Options.select_tab;
-
-    Options.select_tab = function (name) {
-      var result = originalSelectTab.apply(this, arguments);
-
-      if (name === "watcher") {
-        refreshWatcherTab({ queue: true }).catch(function () {});
-      }
-
-      return result;
+  function identity(node) {
+    return {
+      board: node.closest("[data-board]")?.dataset.board || window.board_name || "",
+      id: node.closest("[data-thread-id]")?.dataset.threadId || ""
     };
   }
 
-  function openWatcher() {
-    var tab = ensureWatcherTab();
+  function matches(node, board, id) {
+    const target = identity(node);
+    return target.board === board && target.id === String(id);
+  }
 
-    if (!(tab && window.Options && Options.show && Options.select_tab)) {
+  function setWatched(node, watched) {
+    node.dataset.watched = String(watched);
+    if (!node.matches(controls)) return;
+
+    const label = watched ? translate("Unwatch") : translate("Watch");
+    if (node.classList.contains("watch-thread-link")) {
+      node.classList.toggle("watched", watched);
+      node.title = label + " Thread";
+      node.setAttribute("aria-label", node.title);
+    } else {
+      node.textContent = "[" + label + "]";
+    }
+  }
+
+  function syncThread(board, id, watched) {
+    document.querySelectorAll(controls + ", " + threads).forEach(node => {
+      if (matches(node, board, id)) setWatched(node, watched);
+    });
+    dispatch("watcher:changed", {board, thread_id: count(id), watched: !!watched});
+  }
+
+  function busy(node, value) {
+    if (value) {
+      node.dataset.pending = "true";
+      node.setAttribute("aria-busy", "true");
+    } else {
+      delete node.dataset.pending;
+      node.removeAttribute("aria-busy");
+    }
+  }
+
+  function watcherUrl(board, id) {
+    if (!board || board === "." || board === ".." || !/^\d+$/.test(id) || !count(id)) return null;
+    return "/watcher/" + encodeURIComponent(board) + "/" + count(id);
+  }
+
+  // Bound each request so a stalled response cannot block the queue indefinitely.
+  function requestWatcher(url, options) {
+    return fetch(url, {
+      mode: "same-origin", credentials: "same-origin", redirect: "error",
+      signal: window.AbortSignal?.timeout?.(15000),
+      ...options
+    });
+  }
+
+  // Even unrelated writes return browser-wide totals. Publish them in order.
+  function write(url, method, trigger, body, apply) {
+    const token = csrfToken(trigger);
+    if (!token) return Promise.reject(new Error("Missing CSRF token"));
+
+    const request = writes.then(async () => {
+      const response = await requestWatcher(url, {
+        method,
+        headers: {
+          Accept: "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "X-CSRF-Token": token,
+          ...(body && {"Content-Type": "application/json"})
+        },
+        body: body && JSON.stringify(body)
+      });
+
+      if (!response.ok) {
+        throw Object.assign(new Error("Watcher request failed"), {status: response.status});
+      }
+
+      const payload = JSON.parse(await response.text());
+      if (payload?.ok !== true) throw new Error("Invalid watcher response");
+      revision++;
+      if (apply) apply(payload);
+      updateMetrics(payload);
+      refreshVisibleList();
+      return payload;
+    });
+
+    writes = request.catch(() => {});
+    return request;
+  }
+
+  function ensureWatcherTab() {
+    const options = window.Options;
+    if (!options?.get_tab || !options.add_tab) return null;
+    if (tab) return tab;
+    tab = options.get_tab("watcher") || options.add_tab("watcher", "eye", translate("Watcher"));
+    if (!document.getElementById("watcher-tab-content")) {
+      const content = document.createElement("div");
+      content.id = "watcher-tab-content";
+      content.textContent = translate("Loading...");
+      tab.content.append(content);
+    }
+
+    const webm = options.get_tab("webm");
+    if (webm?.icon && tab.icon?.insertAfter) tab.icon.insertAfter(webm.icon);
+
+    const select = options.select_tab;
+    if (select) {
+      options.select_tab = function (name) {
+        const result = select.apply(this, arguments);
+        if (name === "watcher") refreshWatcherTab().catch(() => {});
+        return result;
+      };
+    }
+    return tab;
+  }
+
+  function openWatcher() {
+    if (!ensureWatcherTab() || !window.Options.show || !window.Options.select_tab) {
       window.location.assign("/watcher");
       return;
     }
-
-    Options.show();
-    Options.select_tab("watcher");
+    window.Options.show();
+    window.Options.select_tab("watcher");
   }
 
-  function updateMetricsFromPayload(payload) {
-    if (payload && typeof payload.watcher_count !== "undefined") {
-      updateMetrics(payload);
+  function pageList() {
+    return document.querySelector(".watcher-page-shell .watcher-page");
+  }
+
+  function refreshVisibleList() {
+    const icon = tab?.icon?.[0] || tab?.icon;
+    if (pageList() || icon?.classList?.contains("active")) {
+      refreshWatcherTab({silent: true}).catch(() => {});
     }
   }
 
-  function refreshActiveWatcherTab() {
-    if (watcherTabActive()) {
-      refreshWatcherTab({ queue: true }).catch(function () {});
-    }
+  // Share a read across the page and Options. A mutation during the fetch
+  // supersedes it, so the old response must never replace the newer list.
+  function refreshWatcherTab({silent = false} = {}) {
+    ensureWatcherTab();
+    const content = document.getElementById("watcher-tab-content");
+    if (!content && !pageList()) return Promise.resolve(null);
+    if (refresh && refresh.revision === revision) return refresh.request;
+
+    const current = {revision};
+    refresh = current;
+    current.request = loadList(current, content, silent);
+    return current.request;
   }
 
-  function toggleWatch(control) {
-    var boardUri = elementBoardUri(control);
-    var threadId = elementThreadId(control);
-
-    if (!boardUri || !threadId || isPending(boardUri, threadId)) {
-      return Promise.resolve(null);
-    }
-
-    var watched = control.dataset.watched === "true";
-    var token = csrfToken(control);
-
-    if (!token) {
-      return Promise.reject(new Error("missing CSRF token"));
-    }
-
-    setPending(boardUri, threadId, true);
-
-    return jsonRequest(watcherUrl(boardUri, threadId), {
-      method: watched ? "DELETE" : "POST",
-      headers: {
-        "X-CSRF-Token": token
-      }
-    })
-      .then(function (payload) {
-        var responseBoard = payload.board || boardUri;
-        var responseThread = payload.thread_id || threadId;
-
-        syncThread(responseBoard, responseThread, !!payload.watched);
-        updateMetricsFromPayload(payload);
-        refreshActiveWatcherTab();
-        return payload;
-      })
-      .catch(function (error) {
-        if (error.status === 404) {
-          syncThread(boardUri, threadId, false);
-          refreshActiveWatcherTab();
-          return null;
-        }
-
-        if (typeof window.alert === "function") {
-          window.alert(translate("Watcher update failed."));
-        }
-
-        throw error;
-      })
-      .then(
-        function (result) {
-          setPending(boardUri, threadId, false);
-          return result;
-        },
-        function (error) {
-          setPending(boardUri, threadId, false);
-          throw error;
-        }
-      );
-  }
-
-  function markSeen(boardUri, threadId, lastSeenPostId) {
-    var token = csrfToken(document.body);
-
-    if (!boardUri || !threadId || !lastSeenPostId || !token) {
-      return Promise.resolve(null);
-    }
-
-    return jsonRequest(watcherUrl(boardUri, threadId), {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        "X-CSRF-Token": token
-      },
-      body: JSON.stringify({ last_seen_post_id: lastSeenPostId })
-    })
-      .then(function (payload) {
-        updateMetricsFromPayload(payload);
-        refreshActiveWatcherTab();
-        return payload;
-      })
-      .catch(function (error) {
-        if (error.status === 404) {
-          return null;
-        }
-
-        if (window.console && console.error) {
-          console.error(error);
-        }
-
-        return null;
+  async function loadList(current, content, silent) {
+    try {
+      const response = await requestWatcher("/watcher/fragment", {
+        cache: "no-store",
+        headers: {Accept: "text/html", "X-Requested-With": "XMLHttpRequest"}
       });
+      if (!response.ok) throw new Error("Watcher refresh failed");
+      const html = await response.text();
+      if (current.revision !== revision) return null;
+      const list = new DOMParser().parseFromString(html, "text/html").body.firstElementChild;
+      if (!list?.matches(".watcher-page")) throw new Error("Invalid watcher fragment");
+
+      const page = pageList();
+      if (page) page.replaceWith(list.cloneNode(true));
+      if (content) content.replaceChildren(list);
+      updateMetrics(metricsFromResponse(response));
+      for (const root of [content, page && pageList()]) {
+        if (root) window.EirinchanFrontend?.initFragment?.(root, {reason: "watcher-refresh"});
+      }
+      return html;
+    } catch (error) {
+      if (!silent && current.revision === revision && content && !content.querySelector(".watcher-page")) {
+        content.textContent = translate("Watcher refresh failed.");
+      }
+      throw error;
+    } finally {
+      if (refresh === current) refresh = null;
+    }
   }
 
-  function latestVisiblePostId(thread) {
-    var latest = integer(thread && thread.dataset ? thread.dataset.threadId : 0, 0);
-
-    if (!thread) {
-      return latest;
-    }
-
-    Array.prototype.forEach.call(thread.querySelectorAll(".post[id]"), function (post) {
-      var match = String(post.id || "").match(/(\d+)$/);
-      if (match) {
-        latest = Math.max(latest, integer(match[1], 0));
-      }
+  async function toggleWatch(control) {
+    const {board, id} = identity(control);
+    const url = watcherUrl(board, id);
+    if (!url || pending.has(url) || pending.has("/watcher")) return;
+    const method = control.dataset.watched === "true" ? "DELETE" : "POST";
+    const setBusy = value => document.querySelectorAll(controls).forEach(node => {
+      if (matches(node, board, id)) busy(node, value);
     });
+    pending.add(url);
+    setBusy(true);
+    try {
+      return await write(url, method, control, null, payload => {
+        syncThread(board, id, payload.watched);
+      });
+    } catch (error) {
+      if (error.status === 404) {
+        syncThread(board, id, false);
+        revision++;
+        refreshVisibleList();
+        return null;
+      }
+      window.alert(translate(error.status === 429 ? "Watcher thread limit reached." : "Watcher update failed."));
+    } finally {
+      pending.delete(url);
+      setBusy(false);
+    }
+  }
 
-    return latest;
+  async function clearAllWatches(trigger) {
+    if (pending.has("/watcher")) return null;
+    pending.add("/watcher");
+    if (trigger) busy(trigger, true);
+    try {
+      const payload = await write("/watcher", "DELETE", trigger, null, () => {
+        document.querySelectorAll(controls + ", " + threads).forEach(node => setWatched(node, false));
+      });
+      dispatch("watcher:cleared", payload);
+      return payload;
+    } catch (error) {
+      window.alert(translate("Watcher update failed."));
+      throw error;
+    } finally {
+      pending.delete("/watcher");
+      if (trigger) busy(trigger, false);
+    }
+  }
+
+  function markSeen(board, id, lastSeen) {
+    const url = watcherUrl(board, id);
+    if (!url || !count(lastSeen)) return Promise.resolve(null);
+    const key = url + ":" + lastSeen;
+    if (!seenRequests.has(key)) {
+      const request = write(url, "PATCH", document.body, {last_seen_post_id: lastSeen})
+        .catch(() => null)
+        .finally(() => seenRequests.delete(key));
+      seenRequests.set(key, request);
+    }
+    return seenRequests.get(key);
   }
 
   function syncCurrentThreadSeen() {
-    var refreshTarget = document.getElementById("thread-refresh-target");
-    var thread = refreshTarget && refreshTarget.closest ? refreshTarget.closest(".thread[data-thread-id]") : null;
-
-    if (!thread || !thread.dataset || thread.dataset.watched !== "true") {
-      return Promise.resolve(null);
+    const thread = document.getElementById("thread-refresh-target")?.closest(threads);
+    if (thread?.dataset.watched !== "true") return Promise.resolve(null);
+    const {board, id} = identity(thread);
+    let latest = count(id);
+    for (const post of thread.querySelectorAll(".post[id]")) {
+      const match = /(\d+)$/.exec(post.id);
+      if (match) latest = Math.max(latest, count(match[1]));
     }
-
-    return markSeen(
-      elementBoardUri(thread),
-      elementThreadId(thread),
-      latestVisiblePostId(thread)
-    );
+    return markSeen(board, id, latest);
   }
 
-  function clearAllWatches(trigger) {
-    var token = csrfToken(trigger);
-
-    if (!token || (trigger && trigger.dataset.pending === "true")) {
-      return Promise.resolve(null);
-    }
-
-    if (trigger) {
-      trigger.dataset.pending = "true";
-      trigger.setAttribute("aria-busy", "true");
-    }
-
-    return jsonRequest("/watcher", {
-      method: "DELETE",
-      headers: {
-        "X-CSRF-Token": token
-      }
-    })
-      .then(function (payload) {
-        Array.prototype.forEach.call(document.querySelectorAll("[data-thread-watch]"), function (control) {
-          setControlWatched(control, false);
-        });
-
-        Array.prototype.forEach.call(document.querySelectorAll(".thread[data-thread-id]"), function (thread) {
-          thread.dataset.watched = "false";
-        });
-
-        updateMetricsFromPayload(payload);
-        refreshWatcherTab({ queue: true }).catch(function () {});
-        dispatch("watcher:cleared", payload);
-        return payload;
-      })
-      .catch(function (error) {
-        if (typeof window.alert === "function") {
-          window.alert(translate("Watcher update failed."));
-        }
-
-        throw error;
-      })
-      .then(
-        function (result) {
-          if (trigger) {
-            delete trigger.dataset.pending;
-            trigger.removeAttribute("aria-busy");
-          }
-
-          return result;
-        },
-        function (error) {
-          if (trigger) {
-            delete trigger.dataset.pending;
-            trigger.removeAttribute("aria-busy");
-          }
-
-          throw error;
-        }
-      );
-  }
-
-  function attachMenuIntegration(Menu) {
-    if (!Menu || Menu.__watchThreadMenuInstalled) {
-      return;
-    }
-
-    Menu.__watchThreadMenuInstalled = true;
-    Menu.add_item("watch_thread_menu", translate("Watch"));
-    Menu.onclick(function (event, buffer) {
-      var post = event.target.closest && event.target.closest(".post");
-      var thread = post && post.closest && post.closest(".thread[data-thread-id]");
-      var item = buffer.find("#watch_thread_menu");
-
-      if (!thread) {
-        item.addClass("hidden");
-        return;
-      }
-
-      var threadId = thread.dataset.threadId;
-      var boardUri = thread.dataset.board || "";
-      var control = thread.querySelector("[data-thread-watch]");
-      var watched = control
-        ? control.dataset.watched === "true"
-        : thread.dataset.watched === "true";
-
-      item
-        .removeClass("hidden")
-        .text(watched ? translate("Unwatch") : translate("Watch"))
-        .off("click.eirinchanWatcher")
-        .on("click.eirinchanWatcher", function (clickEvent) {
-          clickEvent.preventDefault();
-
-          var liveThread = null;
-          var candidates = document.querySelectorAll(".thread[data-thread-id]");
-
-          for (var index = 0; index < candidates.length; index += 1) {
-            if (
-              candidates[index].dataset.threadId === threadId &&
-              (candidates[index].dataset.board || "") === boardUri
-            ) {
-              liveThread = candidates[index];
-              break;
-            }
-          }
-
-          var liveControl =
-            liveThread && liveThread.querySelector
-              ? liveThread.querySelector("[data-thread-watch]")
-              : null;
-
-          if (liveControl) {
-            toggleWatch(liveControl).catch(function () {});
-          }
+  function attachMenuIntegration(menu) {
+    if (!menu || menu.__watchThreadMenuInstalled) return;
+    menu.__watchThreadMenuInstalled = true;
+    menu.add_item("watch_thread_menu", translate("Watch"));
+    menu.onclick((event, buffer) => {
+      const thread = event.target.closest(".post")?.closest(threads);
+      const item = buffer.find("#watch_thread_menu").off("click.eirinchanWatcher");
+      if (!thread) return item.addClass("hidden");
+      const {board, id} = identity(thread);
+      const watched = (thread.querySelector(controls) || thread).dataset.watched === "true";
+      item.removeClass("hidden").text(watched ? translate("Unwatch") : translate("Watch"))
+        .on("click.eirinchanWatcher", click => {
+          click.preventDefault();
+          const live = Array.from(document.querySelectorAll(controls)).find(node => matches(node, board, id));
+          if (live) toggleWatch(live);
         });
     });
   }
 
-  function installMenuIntegration() {
-    if (!window.jQuery) {
-      return;
-    }
-
-    window.jQuery(document)
-      .off("menu_ready.eirinchanWatcher")
-      .on("menu_ready.eirinchanWatcher", function () {
-        attachMenuIntegration(window.Menu);
-      });
-
-    attachMenuIntegration(window.Menu);
-  }
-
-  function unmodifiedPrimaryClick(event) {
-    return (
-      (typeof event.button === "undefined" || event.button === 0) &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !event.altKey
-    );
-  }
-
-  function installClickHandlers() {
-    document.addEventListener("click", function (event) {
-      var watcherLink = event.target.closest && event.target.closest("#watcher-link");
-
-      if (watcherLink && unmodifiedPrimaryClick(event)) {
-        event.preventDefault();
-        openWatcher();
-        return;
-      }
-
-      var clearLink = event.target.closest && event.target.closest("#watcher-unwatch-all");
-      if (clearLink) {
-        event.preventDefault();
-        clearAllWatches(clearLink).catch(function () {});
-        return;
-      }
-
-      var control = event.target.closest && event.target.closest("[data-thread-watch]");
-      if (!control) {
-        return;
-      }
-
-      event.preventDefault();
-      toggleWatch(control).catch(function () {});
-    });
+  function handleClick(event) {
+    const node = event.target.closest?.("#watcher-link, #watcher-unwatch-all, " + controls);
+    if (!node) return;
+    if (node.id === "watcher-link" &&
+        (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+    event.preventDefault();
+    if (node.id === "watcher-link") openWatcher();
+    else if (node.id === "watcher-unwatch-all") clearAllWatches(node).catch(() => {});
+    else toggleWatch(node);
   }
 
   function observeIndexMentions() {
-    if (!document.getElementById("board-threads") || !window.IntersectionObserver) return;
+    const board = document.getElementById("board-threads");
+    if (!board || !window.IntersectionObserver) return;
 
-    var selector = '[data-quote-annotation="you"]';
-    var visible = new Set();
-    var acknowledged = new Map();
-    var timer;
-    var requesting = false;
-
-    function mentionFor(marker) {
-      if (!marker.isConnected || !marker.closest("#board-threads") || !marker.closest(".body")) return null;
-
-      var thread = marker.closest('.thread[data-watched="true"][data-board][data-thread-id]');
-      var post = marker.closest(".post[id]");
-      var match = post && /^reply_(\d+)$/.exec(post.id);
-      if (!thread || !match || window.getComputedStyle(marker).visibility !== "visible") return null;
-
-      var board = thread.dataset.board;
-      var threadId = thread.dataset.threadId;
-      return {board: board, threadId: threadId, id: match[1], key: board + ":" + match[1]};
-    }
+    const selector = '[data-quote-annotation="you"]';
+    const visible = new Set();
+    const acknowledged = new Map();
+    let timer;
+    let requesting = false;
 
     function schedule() {
       window.clearTimeout(timer);
@@ -755,84 +392,98 @@
       }
     }
 
-    function flush() {
-      if (document.hidden) return;
-
-      var batch = new Map();
-      var board;
-      visible.forEach(function (marker) {
-        var mention = mentionFor(marker);
-        if (!mention || acknowledged.has(mention.key) || batch.size >= 100) return;
-        if (!board) board = mention.board;
-        if (mention.board === board) batch.set(mention.key, mention);
-      });
-
-      var token = csrfToken(document.body);
-      if (!batch.size || !token) return;
-
-      requesting = true;
-      jsonRequest("/watcher/" + encodeURIComponent(board) + "/mentions/seen", {
-        method: "POST",
-        headers: {"Content-Type": "application/json", "X-CSRF-Token": token},
-        body: JSON.stringify({post_ids: Array.from(batch.values(), function (mention) {
-          return mention.id;
-        })})
-      }).then(function (payload) {
-        requesting = false;
-        if (!payload.ok) return;
-
-        batch.forEach(function (mention, key) {
-          acknowledged.set(key, mention);
-          if (acknowledged.size > 500) acknowledged.delete(acknowledged.keys().next().value);
-        });
-        updateMetricsFromPayload(payload);
-        refreshActiveWatcherTab();
-        schedule();
-      }).catch(function () {
-        requesting = false;
-      });
+    function visibleBatch() {
+      const batch = new Map();
+      // Bound the history even on long-lived auto-reloading indexes. Keep
+      // currently visible acknowledgements so large viewports cannot loop.
+      const limit = 500 + visible.size;
+      let boardUri;
+      for (const marker of visible) {
+        if (!marker.isConnected || !marker.closest("#board-threads .body")) continue;
+        const thread = marker.closest('.thread[data-watched="true"][data-board][data-thread-id]');
+        const match = /^reply_(\d+)$/.exec(marker.closest(".post[id]")?.id);
+        if (!thread || !match) continue;
+        const {board, id} = identity(thread);
+        const key = board + ":" + match[1];
+        if (acknowledged.has(key) || (boardUri && boardUri !== board)) continue;
+        if (window.getComputedStyle(marker).visibility !== "visible") continue;
+        boardUri = board;
+        batch.set(key, {id: match[1], thread: id});
+        if (batch.size === 100) break;
+      }
+      if (acknowledged.size > limit) {
+        const active = new Set();
+        for (const marker of visible) {
+          const post = marker.closest(".post[id]");
+          if (post) active.add(identity(post).board + ":" + post.id.slice(6));
+        }
+        for (const key of acknowledged.keys()) {
+          if (!active.has(key)) acknowledged.delete(key);
+          if (acknowledged.size <= limit) break;
+        }
+      }
+      return {boardUri, batch};
     }
 
-    var observer = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
+    async function flush() {
+      if (document.hidden || requesting) return;
+      const {boardUri, batch} = visibleBatch();
+      if (!batch.size) return;
+      requesting = true;
+      try {
+        await write("/watcher/" + encodeURIComponent(boardUri) + "/mentions/seen", "POST", document.body,
+          {post_ids: Array.from(batch.values(), mention => mention.id)}, () => {
+            batch.forEach((mention, key) => acknowledged.set(key, boardUri + ":" + mention.thread));
+          });
+      } catch (_) {
+        // Retry on a new visibility event, never in a tight loop on failure.
+        return;
+      } finally {
+        requesting = false;
+      }
+      schedule();
+    }
+
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
         if (entry.isIntersecting && entry.intersectionRatio >= 0.5) visible.add(entry.target);
         else visible.delete(entry.target);
-      });
+      }
       schedule();
     }, {threshold: 0.5});
 
-    function visit(root, visitMarker) {
+    function visit(root, callback) {
       if (root.nodeType !== 1) return;
-      if (root.matches(selector)) visitMarker(root);
-      root.querySelectorAll(selector).forEach(visitMarker);
+      if (root.matches(selector)) callback(root);
+      root.querySelectorAll(selector).forEach(callback);
     }
 
     function observe(marker) {
-      if (marker.closest("#board-threads") && marker.closest(".body")) observer.observe(marker);
+      if (marker.closest("#board-threads .body")) observer.observe(marker);
     }
 
-    visit(document.getElementById("board-threads"), observe);
-    new MutationObserver(function (records) {
-      records.forEach(function (record) {
-        record.removedNodes.forEach(function (node) {
-          visit(node, function (marker) {
-            if (marker.isConnected) return;
-            visible.delete(marker);
-            observer.unobserve(marker);
-          });
-        });
-        record.addedNodes.forEach(function (node) { visit(node, observe); });
-      });
-    }).observe(document.body, {childList: true, subtree: true});
+    visit(board, observe);
+    // Auto-reload replaces the entire board target. Follow its stable parent.
+    const target = board.closest("#board-refresh-target") || board;
+    new MutationObserver(records => {
+      for (const record of records) {
+        record.removedNodes.forEach(node => visit(node, marker => {
+          if (marker.isConnected && marker.closest("#board-threads .body")) return;
+          visible.delete(marker);
+          observer.unobserve(marker);
+        }));
+        record.addedNodes.forEach(node => visit(node, observe));
+      }
+    }).observe(target.parentNode, {childList: true, subtree: true});
 
     document.addEventListener("visibilitychange", schedule);
-    document.addEventListener("watcher:changed", function (event) {
-      var watch = event.detail;
+    document.addEventListener("watcher:cleared", () => acknowledged.clear());
+    document.addEventListener("watcher:changed", event => {
+      const watch = event.detail;
       if (!watch.watched) {
-        acknowledged.forEach(function (mention, key) {
-          if (mention.board === watch.board && mention.threadId === String(watch.thread_id)) {
-            acknowledged.delete(key);
-          }
+        const thread = watch.board + ":" + watch.thread_id;
+        acknowledged.forEach((value, key) => {
+          if (value === thread) acknowledged.delete(key);
         });
       }
       schedule();
@@ -842,8 +493,11 @@
   function initialize() {
     updateMetrics(currentMetrics());
     ensureWatcherTab();
-    installMenuIntegration();
-    installClickHandlers();
+    if (window.jQuery) {
+      window.jQuery(document).on("menu_ready.eirinchanWatcher", () => attachMenuIntegration(window.Menu));
+      attachMenuIntegration(window.Menu);
+    }
+    document.addEventListener("click", handleClick);
     observeIndexMentions();
   }
 

@@ -3,10 +3,10 @@
     {
       "label": "bundle:core",
       "output": "priv/static/js/bundle-public-core.js",
-      "output_bytes": 140383,
+      "output_bytes": 137994,
       "public_path": "/js/bundle-public-core.js",
-      "sha256": "6fcd6fa6d1eafa5c791cc5686861d6eb5c17b1346894722ce66e5fd0ce493940",
-      "source_bytes": 189700,
+      "sha256": "639353a654309a840897f5996f4f7391ff40b508b76fe093bce431484ca339f1",
+      "source_bytes": 183373,
       "sources": [
         "priv/static/js/jquery.min.js",
         "assets/js/options.js",
@@ -430,6 +430,17 @@
       ]
     },
     {
+      "label": "maintained:js/server-thread-watcher.js",
+      "output": "priv/static/js/server-thread-watcher.js",
+      "output_bytes": 10023,
+      "public_path": "/js/server-thread-watcher.js",
+      "sha256": "fedbd887e6764313ac0c0ea1b352cbc9f79bb0531d51fd8e229ef7be007d50c1",
+      "source_bytes": 18461,
+      "sources": [
+        "assets/js/thread-watcher.js"
+      ]
+    },
+    {
       "label": "maintained:js/show-own-posts-options.js",
       "output": "priv/static/js/show-own-posts-options.js",
       "output_bytes": 1116,
@@ -443,10 +454,10 @@
     {
       "label": "maintained:js/thread-watcher.js",
       "output": "priv/static/js/thread-watcher.js",
-      "output_bytes": 12412,
+      "output_bytes": 10023,
       "public_path": "/js/thread-watcher.js",
-      "sha256": "ea87df7dacdc0046ed75eb17f06f0b7a1917ac2ced6935c792779e71ecbfd8d6",
-      "source_bytes": 24788,
+      "sha256": "fedbd887e6764313ac0c0ea1b352cbc9f79bb0531d51fd8e229ef7be007d50c1",
+      "source_bytes": 18461,
       "sources": [
         "assets/js/thread-watcher.js"
       ]

@@ -4,13 +4,9 @@ defmodule Eirinchan.ThreadWatcher.Snapshot do
   import Ecto.Query, warn: false
 
   alias Eirinchan.BrowserIdentity
-  alias Eirinchan.Boards.BoardRecord
-  alias Eirinchan.PostOwnership.Ownership
-  alias Eirinchan.Posts.Cite
   alias Eirinchan.Posts.Post
   alias Eirinchan.Repo
-  alias Eirinchan.ThreadWatcher.SeenMention
-  alias Eirinchan.ThreadWatcher.Watch
+  alias Eirinchan.ThreadWatcher.{Queries, SeenMention}
 
   @empty_metrics %{watcher_count: 0, watcher_unread_count: 0, watcher_you_count: 0}
   @empty_snapshot %{
@@ -24,100 +20,90 @@ defmodule Eirinchan.ThreadWatcher.Snapshot do
   def build(browser_identity, opts \\ []) when is_binary(browser_identity) do
     repo = Keyword.get(opts, :repo, Repo)
     browser_ref = BrowserIdentity.reference(browser_identity)
-    rows = load_watch_rows(repo, browser_ref)
+    summaries? = Keyword.get(opts, :summaries, false)
+    rows = browser_ref |> rows(summaries?) |> repo.all()
 
-    if rows == [] do
-      @empty_snapshot
-    else
-      you_by_watch = load_you_stats(repo, browser_ref, rows)
-      rows = Enum.map(rows, &attach_you_stats(&1, you_by_watch))
-
-      %{
-        metrics: metrics(rows),
-        watch_state_by_board: watch_state_by_board(rows),
-        summaries: maybe_summaries(repo, rows, Keyword.get(opts, :summaries, false))
-      }
-    end
+    %{
+      metrics: metrics(rows),
+      watch_state_by_board: watch_state_by_board(rows),
+      summaries: if(summaries?, do: summaries(rows), else: [])
+    }
   end
 
-  # Keep the common page-read query deliberately narrow. Subject/body and the
-  # other summary-only columns are loaded only for the dedicated watcher view.
-  defp load_watch_rows(repo, browser_ref) do
-    from(watch in Watch,
-      join: thread in Post,
-      on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-      join: board in BoardRecord,
-      on: board.id == thread.board_id,
-      left_join: seen_post in Post,
-      on:
-        seen_post.board_id == thread.board_id and seen_post.id == watch.last_seen_post_id and
-          (seen_post.id == thread.id or seen_post.thread_id == thread.id),
-      left_join: unread_post in Post,
-      on:
-        unread_post.board_id == thread.board_id and unread_post.thread_id == thread.id and
-          unread_post.id > fragment("COALESCE(?, ?)", watch.last_seen_post_id, thread.id),
-      where: watch.browser_ref == ^browser_ref and watch.activated,
-      group_by: [
-        watch.id,
-        watch.last_seen_post_id,
-        watch.updated_at,
-        thread.id,
-        thread.public_id,
-        board.uri,
-        seen_post.public_id
-      ],
-      order_by: [asc: board.uri, desc: watch.updated_at],
+  def totals(ref) do
+    from([counts: c] in activity(ref),
       select: %{
-        watch_id: watch.id,
-        board_uri: board.uri,
-        thread_internal_id: thread.id,
-        thread_public_id: thread.public_id,
-        updated_at: watch.updated_at,
-        last_seen_public_id: fragment("COALESCE(?, ?)", seen_post.public_id, thread.public_id),
-        unread_count: count(unread_post.id)
+        watcher_count: count(),
+        watcher_unread_count: fragment("COALESCE(SUM(?), 0)::bigint", c.unread),
+        watcher_you_count: fragment("COALESCE(SUM(?), 0)::bigint", c.mentions)
       }
     )
-    |> repo.all()
+    |> Repo.one()
   end
 
-  defp load_you_stats(repo, browser_ref, rows) when is_list(rows) do
-    if Enum.all?(rows, &(&1.unread_count == 0)) do
-      %{}
-    else
-      do_load_you_stats(repo, browser_ref)
-    end
+  # Aggregate within each watch so the outer query never groups post bodies.
+  # Acknowledgement hides only the mention, never the ordinary unread reply.
+  defp activity(ref) do
+    counts =
+      from p in Post,
+        as: :reply,
+        left_join: seen in SeenMention,
+        on: seen.watch_id == parent_as(:watch).id and seen.post_id == p.id,
+        left_lateral_join: m in subquery(Queries.mention(ref)),
+        on: is_nil(seen.post_id),
+        where:
+          p.board_id == parent_as(:thread).board_id and p.thread_id == parent_as(:thread).id and
+            p.id > coalesce(parent_as(:watch).last_seen_post_id, parent_as(:thread).id),
+        select: %{
+          unread: count(p.id),
+          mentions: count(m.post_id),
+          latest: filter(max(p.public_id), not is_nil(m.post_id))
+        }
+
+    from [watch: w] in Queries.tracked(ref),
+      inner_lateral_join: c in subquery(counts),
+      as: :counts,
+      on: true,
+      where: w.activated
   end
 
-  defp do_load_you_stats(repo, browser_ref) do
-    from(watch in Watch,
-      join: thread in Post,
-      on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-      join: post in Post,
-      on:
-        post.board_id == thread.board_id and post.thread_id == thread.id and
-          post.id > fragment("COALESCE(?, ?)", watch.last_seen_post_id, thread.id),
-      join: cite in Cite,
-      on: cite.post_id == post.id,
-      join: ownership in Ownership,
-      on: ownership.post_id == cite.target_post_id and ownership.browser_ref == ^browser_ref,
-      left_join: seen in SeenMention,
-      on: seen.watch_id == watch.id and seen.post_id == post.id,
-      where: watch.browser_ref == ^browser_ref and watch.activated and is_nil(seen.post_id),
-      group_by: watch.id,
-      select: {watch.id, count(post.id, :distinct), max(post.public_id)}
-    )
-    |> repo.all()
-    |> Map.new(fn {watch_id, count, target_public_id} ->
-      {watch_id, %{count: count, target_public_id: target_public_id}}
-    end)
+  defp rows(ref, summaries?) do
+    query =
+      from [watch: w, thread: t, board: b, counts: c] in activity(ref),
+        left_join: last in Post,
+        on:
+          last.id == w.last_seen_post_id and last.board_id == t.board_id and
+            (last.id == t.id or last.thread_id == t.id),
+        select: %{
+          board_uri: b.uri,
+          thread_id: t.public_id,
+          last_seen_post_id: coalesce(last.public_id, t.public_id),
+          unread_count: c.unread,
+          you_unread_count: c.mentions
+        }
+
+    if summaries?, do: with_details(query), else: query
   end
 
-  defp attach_you_stats(row, you_by_watch) do
-    stats = Map.get(you_by_watch, row.watch_id, %{count: 0, target_public_id: nil})
+  # Ordinary board pages never select post bodies or scan already read replies.
+  defp with_details(query) do
+    latest =
+      from p in Post,
+        where: p.board_id == parent_as(:thread).board_id and p.thread_id == parent_as(:thread).id,
+        select: max(p.public_id)
 
-    row
-    |> Map.put(:you_unread_count, stats.count)
-    |> Map.put(:you_unread_post_id, stats.target_public_id)
+    from [watch: w, thread: t, board: b, counts: c] in query,
+      select_merge: %{
+        board_title: b.title,
+        subject: t.subject,
+        body: t.body,
+        slug: t.slug,
+        inserted_at: t.inserted_at,
+        updated_at: w.updated_at,
+        post_count: coalesce(t.cached_reply_count, 0) + 1,
+        last_post_id: fragment("GREATEST(?, ?)", t.public_id, subquery(latest)),
+        you_unread_post_id: c.latest
+      }
   end
 
   defp metrics(rows) do
@@ -132,94 +118,33 @@ defmodule Eirinchan.ThreadWatcher.Snapshot do
 
   defp watch_state_by_board(rows) do
     Enum.reduce(rows, %{}, fn row, acc ->
-      state = %{
-        watched: true,
-        unread_count: row.unread_count,
-        you_unread_count: row.you_unread_count,
-        last_seen_post_id: row.last_seen_public_id
-      }
+      state =
+        row
+        |> Map.take([:unread_count, :you_unread_count, :last_seen_post_id])
+        |> Map.put(:watched, true)
 
-      Map.update(acc, row.board_uri, %{row.thread_public_id => state}, fn board_state ->
-        Map.put(board_state, row.thread_public_id, state)
-      end)
+      Map.update(
+        acc,
+        row.board_uri,
+        %{row.thread_id => state},
+        &Map.put(&1, row.thread_id, state)
+      )
     end)
   end
 
-  defp maybe_summaries(_repo, _rows, false), do: []
-
-  defp maybe_summaries(repo, rows, true) do
-    details_by_thread = load_summary_details(repo, rows)
-
+  defp summaries(rows) do
     rows
-    |> Enum.flat_map(fn row ->
-      case Map.get(details_by_thread, row.thread_internal_id) do
-        nil -> []
-        details -> [build_summary(row, details)]
-      end
+    |> Enum.map(fn row ->
+      {body, summary} = Map.pop!(row, :body)
+      Map.put(summary, :excerpt, excerpt(body))
     end)
     |> Enum.sort_by(
-      fn summary ->
-        {summary.you_unread_count > 0, summary.unread_count > 0, summary.updated_at,
-         summary.last_post_id}
+      fn s ->
+        {s.you_unread_count > 0, s.unread_count > 0, DateTime.to_unix(s.updated_at),
+         s.last_post_id}
       end,
       :desc
     )
-  end
-
-  defp load_summary_details(repo, rows) do
-    thread_ids = Enum.map(rows, & &1.thread_internal_id)
-
-    from(thread in Post,
-      join: board in BoardRecord,
-      on: board.id == thread.board_id,
-      left_join: post in Post,
-      on:
-        post.board_id == thread.board_id and
-          (post.id == thread.id or post.thread_id == thread.id),
-      where: thread.id in ^thread_ids and is_nil(thread.thread_id),
-      group_by: [
-        thread.id,
-        thread.subject,
-        thread.body,
-        thread.slug,
-        thread.inserted_at,
-        thread.cached_reply_count,
-        board.title
-      ],
-      select: {
-        thread.id,
-        %{
-          board_title: board.title,
-          subject: thread.subject,
-          body: thread.body,
-          slug: thread.slug,
-          inserted_at: thread.inserted_at,
-          post_count: fragment("COALESCE(?, 0) + 1", thread.cached_reply_count),
-          last_post_id: max(post.public_id)
-        }
-      }
-    )
-    |> repo.all()
-    |> Map.new()
-  end
-
-  defp build_summary(row, details) do
-    %{
-      board_uri: row.board_uri,
-      board_title: details.board_title,
-      thread_id: row.thread_public_id,
-      subject: details.subject,
-      excerpt: excerpt(details.body),
-      slug: details.slug,
-      inserted_at: details.inserted_at,
-      updated_at: row.updated_at,
-      post_count: details.post_count,
-      last_post_id: details.last_post_id || row.thread_public_id,
-      last_seen_post_id: row.last_seen_public_id,
-      unread_count: row.unread_count,
-      you_unread_count: row.you_unread_count,
-      you_unread_post_id: row.you_unread_post_id
-    }
   end
 
   defp excerpt(body) when is_binary(body) do

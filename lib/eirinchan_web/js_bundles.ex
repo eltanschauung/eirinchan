@@ -110,6 +110,7 @@ defmodule EirinchanWeb.JsBundles do
   @maintained_outputs %{
     "assets/app.js" => "assets/js/app.js",
     "js/thread-watcher.js" => "assets/js/thread-watcher.js",
+    "js/server-thread-watcher.js" => "assets/js/thread-watcher.js",
     "js/polls.js" => "assets/js/polls.js",
     "js/auto-reload.js" => "assets/js/auto-reload.js",
     "js/ajax.js" => "assets/js/ajax.js",

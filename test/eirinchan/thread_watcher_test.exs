@@ -157,6 +157,67 @@ defmodule Eirinchan.ThreadWatcherTest do
     assert [^b, _, _] = order.()
   end
 
+  defmodule CountingRepo do
+    def all(query) do
+      send(self(), :snapshot_read)
+      Repo.all(query)
+    end
+  end
+
+  test "one read counts a multi-quote once and keeps acknowledgements browser-local" do
+    board = board_fixture(%{uri: "watchmulti", title: "Multiple quotes"})
+    thread = thread_fixture(board, %{body: "First"})
+    own = reply_fixture(board, thread, %{body: "Second"})
+
+    reply =
+      reply_fixture(board, thread, %{
+        body: ">>#{PublicIds.public_id(thread)} >>#{PublicIds.public_id(own)} both"
+      })
+
+    token = "watch-multi-owner"
+    other = "watch-multi-other"
+    for post <- [thread, own], do: assert({:ok, _} = PostOwnership.record(token, post.id))
+
+    for browser <- [token, other] do
+      assert {:ok, _} =
+               ThreadWatcher.watch_thread(browser, board.uri, thread.id, %{
+                 last_seen_post_id: own.id
+               })
+    end
+
+    snapshot = ThreadWatcher.snapshot(token, summaries: true, repo: CountingRepo)
+    assert_received :snapshot_read
+    refute_received :snapshot_read
+    assert snapshot.metrics == ThreadWatcher.watch_metrics(token)
+    assert [%{unread_count: 1, you_unread_count: 1, excerpt: "First"}] = snapshot.summaries
+    assert %{watcher_you_count: 0, watcher_unread_count: 1} = ThreadWatcher.watch_metrics(other)
+
+    ids = [PublicIds.public_id(reply)]
+    assert {:ok, 0} = ThreadWatcher.acknowledge_mentions(other, board.uri, ids)
+    assert {:ok, 1} = ThreadWatcher.acknowledge_mentions(token, board.uri, ids)
+    assert %{watcher_you_count: 0, watcher_unread_count: 1} = ThreadWatcher.watch_metrics(token)
+
+    assert {:ok, %Watch{activated: true}} =
+             ThreadWatcher.watch_thread(token, board.uri, thread.id, %{
+               "activated" => false,
+               "last_seen_post_id" => reply.id
+             })
+
+    assert Repo.aggregate(Eirinchan.ThreadWatcher.SeenMention, :count) == 0
+    assert ThreadWatcher.watch_metrics(token).watcher_unread_count == 0
+    assert ThreadWatcher.watch_metrics(other).watcher_unread_count == 1
+  end
+
+  test "rejects replies and wrong-board targets even without a read cursor" do
+    board = board_fixture(%{uri: "watchtargets"})
+    thread = thread_fixture(board, %{body: "Thread"})
+    reply = reply_fixture(board, thread, %{body: "Reply"})
+    token = "watch-invalid-targets"
+    assert {:error, _} = ThreadWatcher.watch_thread(token, board.uri, reply.id)
+    assert {:error, _} = ThreadWatcher.watch_thread(token, "elsewhere", thread.id)
+    assert ThreadWatcher.list_watches(token) == []
+  end
+
   test "watch_thread rejects a last-seen post from another thread" do
     board = board_fixture(%{uri: "watchseenscope", title: "Watch Seen Scope"})
     watched_thread = thread_fixture(board, %{body: "Watched"})

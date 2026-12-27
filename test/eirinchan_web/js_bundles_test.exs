@@ -77,6 +77,7 @@ defmodule EirinchanWeb.JsBundlesTest do
     assert outputs["js/runtime-config.js"] == "assets/js/runtime-config.js"
     assert outputs["assets/app.js"] == "assets/js/app.js"
     assert outputs["js/options.js"] == "assets/js/options.js"
+    assert outputs["js/server-thread-watcher.js"] == outputs["js/thread-watcher.js"]
 
     assert outputs["js/poster-id-highlighting.js"] ==
              "assets/js/poster-id-highlighting.js"
