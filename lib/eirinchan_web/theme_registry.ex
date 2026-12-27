@@ -39,11 +39,7 @@ defmodule EirinchanWeb.ThemeRegistry do
     "vichan" => %{label: "Yotsuba B", stylesheet: "/stylesheets/style.css"},
     "bluearchive" => %{
       label: "Blue Archive",
-      stylesheet: "/stylesheets/bluearchive.css",
-      preload_assets: [
-        "/stylesheets/assets/background_kivotos.jpg",
-        "/stylesheets/assets/yuuka.png"
-      ]
+      stylesheet: "/stylesheets/bluearchive.css"
     },
     "spooky_suwako" => %{
       label: "Spooky Suwako",
@@ -57,11 +53,7 @@ defmodule EirinchanWeb.ThemeRegistry do
     "marisa_black" => %{label: "Marisa Black", stylesheet: "/stylesheets/marisa_black.css"},
     "leiheng" => %{
       label: "Lei Heng",
-      stylesheet: "/stylesheets/leiheng.css",
-      preload_assets: [
-        "/stylesheets/assets/background_tiekan.jpg",
-        "/stylesheets/assets/lei_heng.png"
-      ]
+      stylesheet: "/stylesheets/leiheng.css"
     },
     "contrast" => %{label: "Contrast", stylesheet: "/stylesheets/contrast.css"},
     "feedback" => %{label: "Feedback", stylesheet: "/stylesheets/feedback.css"},
@@ -69,22 +61,16 @@ defmodule EirinchanWeb.ThemeRegistry do
     "cirno" => %{label: "Cirno Blue", stylesheet: "/stylesheets/cirno.css"},
     "christmas" => %{
       label: "Christmas",
-      stylesheet: "/stylesheets/christmas.css",
-      preload_assets: [
-        "/stylesheets/assets/background_christmas.jpg",
-        "/stylesheets/assets/christmas_alice.png"
-      ]
+      stylesheet: "/stylesheets/christmas.css"
     },
     "eientei1" => %{
       label: "Eientei1",
-      stylesheet: "/stylesheets/eientei1.css",
-      preload_assets: ["/stylesheets/assets/eientei_night.jpg"]
+      stylesheet: "/stylesheets/eientei1.css"
     },
     "futabamonkey" => %{label: "Futaba Monkey", stylesheet: "/stylesheets/futabamonkey.css"},
     "hacker" => %{
       label: "Hacker",
-      stylesheet: "/stylesheets/hacker.css",
-      preload_assets: ["/stylesheets/assets/hacker_bg.jpg", "/stylesheets/assets/hacker1.jpg"]
+      stylesheet: "/stylesheets/hacker.css"
     },
     "shadow" => %{label: "Westopolis", stylesheet: "/stylesheets/shadow.css"},
     "tomorrow" => %{label: "Tomorrow", stylesheet: "/stylesheets/tomorrow.css"}
@@ -121,12 +107,6 @@ defmodule EirinchanWeb.ThemeRegistry do
   def fetch(_name, _themes), do: nil
 
   def valid_theme?(name), do: not is_nil(fetch(name))
-
-  def preload_assets(name), do: name |> fetch() |> theme_preload_assets()
-  def preload_assets(name, themes), do: name |> fetch(themes) |> theme_preload_assets()
-
-  defp theme_preload_assets(%{preload_assets: assets}) when is_list(assets), do: assets
-  defp theme_preload_assets(_theme), do: []
 
   def public_lookup(identifier) when is_binary(identifier),
     do: public_lookup(identifier, public_all())

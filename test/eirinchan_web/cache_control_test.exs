@@ -10,6 +10,14 @@ defmodule EirinchanWeb.CacheControlTest do
     assert {"cache-control", "public, max-age=31536000, immutable"} in headers
   end
 
+  test "theme images can be reused during revalidation" do
+    assert CacheControl.cache_control_for_request(
+             "/stylesheets/assets/background_christmas.jpg",
+             ""
+           ) ==
+             "public, max-age=60, stale-while-revalidate=86400"
+  end
+
   test "unversioned JavaScript keeps the short compatibility cache" do
     assert CacheControl.cache_control_for_request("/js/main.js", "") ==
              "public, max-age=60"

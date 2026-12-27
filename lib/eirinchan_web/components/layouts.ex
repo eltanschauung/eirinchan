@@ -15,10 +15,22 @@ defmodule EirinchanWeb.Layouts do
   @light_media "(prefers-color-scheme: light)"
   @dark_media "(prefers-color-scheme: dark)"
   @dark_stylesheets ~w(
-    aya caffe contrast dark dark_roach eientei1 ferus futaba-dark gentoochan greendark hacker
+    aya caffe christmas contrast dark dark_roach eientei1 ferus futaba-dark gentoochan greendark hacker
     luna marisa_black nigrachan northboard_cb piwnichan shadow spooky_suwako szalet terminal2
     testorange tomorrow
   )
+
+  def background_images(assigns) do
+    links = theme_links(assigns)
+    primary = assigns[:primary_stylesheet] || assigns[:theme_stylesheet]
+
+    for {sheet, media} <- [
+          {primary, links[:primary_media]},
+          {links[:alternate], links[:alternate_media]}
+        ],
+        url <- EirinchanWeb.ThemeBackgrounds.images(sheet),
+        do: {url, media}
+  end
 
   def loading_background_media(assigns) do
     stylesheet = assigns[:primary_stylesheet] || assigns[:theme_stylesheet]

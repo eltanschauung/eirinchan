@@ -27,7 +27,7 @@ defmodule EirinchanWeb.CacheControl do
   def cache_control_for_path(path) when is_binary(path) do
     cond do
       String.starts_with?(path, "/stylesheets/assets/") ->
-        public(@one_minute)
+        public(@one_minute) <> ", stale-while-revalidate=86400"
 
       true ->
         case path |> Path.extname() |> String.downcase() do
