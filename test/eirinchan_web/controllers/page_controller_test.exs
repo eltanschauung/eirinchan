@@ -674,6 +674,16 @@ defmodule EirinchanWeb.PageControllerTest do
     assert response(faq_conn, 200) =~ ~s(id="options-link")
   end
 
+  test "personalized watcher HTML bypasses document revalidation", %{conn: conn} do
+    for path <- ["/watcher", "/watcher/fragment"] do
+      response = conn |> put_req_header("if-none-match", "*") |> get(path)
+      assert html_response(response, 200) =~ "watcher-page"
+      assert [cache] = get_resp_header(response, "cache-control")
+      assert "no-store" in String.split(cache, ", ")
+      assert get_resp_header(response, "etag") == []
+    end
+  end
+
   test "GET /watcher/fragment returns fragment without layout chrome", %{conn: conn} do
     moderator_fixture()
 

@@ -192,11 +192,17 @@ defmodule EirinchanWeb.PageController do
     end
   end
 
+  defp private_watcher(conn) do
+    conn
+    |> put_private(:skip_public_document_cache, true)
+    |> put_resp_header("cache-control", "private, no-store")
+  end
+
   def watcher(conn, _params) do
     watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn, summaries: true)
 
     render(
-      put_resp_header(conn, "cache-control", "private, no-store"),
+      private_watcher(conn),
       :watcher,
       Keyword.merge(
         PublicControllerHelpers.public_page_assigns(conn, "active-page", "watcher",
@@ -215,7 +221,7 @@ defmodule EirinchanWeb.PageController do
 
     conn =
       conn
-      |> put_resp_header("cache-control", "no-store, max-age=0")
+      |> private_watcher()
       |> put_resp_header("pragma", "no-cache")
       |> put_resp_header("x-watcher-count", Integer.to_string(watcher_metrics.watcher_count))
       |> put_resp_header(
