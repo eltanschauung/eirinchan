@@ -4,6 +4,36 @@ defmodule Eirinchan.UploadsTest do
   alias Eirinchan.Uploads
   import Eirinchan.UploadsFixtures, only: [raw_upload_fixture: 2]
 
+  @tag :tmp_dir
+  test "GIF previews retain animation and recover when only the first frame renders", %{tmp_dir: dir} do
+    source = Path.join(dir, "animation.gif")
+    preview = Path.join(dir, "preview.gif")
+    config = Eirinchan.Runtime.Config.compose()
+    metadata = %{file_type: "image/gif", ext: ".gif"}
+    {_, 0} = System.cmd("convert", ["-size", "32x24", "xc:red", "xc:blue", source])
+
+    assert :ok = Uploads.regenerate_thumbnail(source, preview, config, metadata, false)
+    assert {"xx", 0} = System.cmd("identify", ["-format", "x", preview])
+
+    # A second frame beyond ImageMagick's dimension limits prevents coalescing.
+    bytes = File.read!(source)
+    {offset, _} = :binary.matches(bytes, <<44, 0, 0, 0, 0, 32, 0, 24, 0>>) |> List.last()
+    <<prefix::binary-size(^offset + 5), _::32, rest::binary>> = bytes
+    original = <<prefix::binary, 0xFFFFFFFF::32, rest::binary>>
+    File.write!(source, original)
+
+    for spoiler <- [false, true] do
+      meta = Map.put(metadata, :spoiler, spoiler)
+      assert :ok = Uploads.regenerate_thumbnail(source, preview, config, meta, true)
+      assert {"GIF", 0} = System.cmd("identify", ["-format", "%m", preview])
+      assert File.read!(source) == original
+    end
+
+    File.write!(source, "GIF89a")
+    assert {:error, :upload_failed} =
+             Uploads.regenerate_thumbnail(source, preview, config, metadata, false)
+  end
+
   test "preflight failure diagnostics do not include filenames or file contents" do
     upload = raw_upload_fixture("private-filename.png", "not an image")
     on_exit(fn -> File.rm(upload.path) end)
