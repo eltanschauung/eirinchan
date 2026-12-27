@@ -5,13 +5,7 @@
 >
   <head>
     <meta charset="utf-8" />
-    <style :if={media = loading_background_media(assigns)} id="loading-background" media={media}>
-      /* Let the body background propagate to the canvas as soon as the body exists. */
-      :where(html:not(:has(> body)), body) {
-        background-color: #1d1f21;
-      }
-    </style>
-    <% theme_links = theme_links(assigns) %>
+    <.theme_background {assigns} />
     <EirinchanWeb.PostComponents.meta_tags :if={assigns[:head_meta]} entries={assigns[:head_meta]} />
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta
@@ -41,40 +35,7 @@
       rel="stylesheet"
       href={versioned_asset(~p"/assets/app.css", assigns[:asset_version])}
     />
-    <link
-      :if={assigns[:primary_stylesheet]}
-      phx-track-static={!assigns[:public_shell]}
-      rel="stylesheet"
-      id={assigns[:primary_stylesheet_id]}
-      href={versioned_asset(assigns[:primary_stylesheet], assigns[:asset_version])}
-      media={theme_links[:primary_media]}
-      data-auto-theme-light-name={assigns[:auto_theme_light] && assigns[:auto_theme_light].name}
-      data-auto-theme-light-label={assigns[:auto_theme_light] && assigns[:auto_theme_light].label}
-      data-auto-theme-light-href={
-        assigns[:auto_theme_light] &&
-          versioned_asset(assigns[:auto_theme_light].stylesheet, assigns[:asset_version])
-      }
-      data-auto-theme-dark-name={assigns[:auto_theme_dark] && assigns[:auto_theme_dark].name}
-      data-auto-theme-dark-label={assigns[:auto_theme_dark] && assigns[:auto_theme_dark].label}
-      data-auto-theme-dark-href={
-        assigns[:auto_theme_dark] &&
-          versioned_asset(assigns[:auto_theme_dark].stylesheet, assigns[:asset_version])
-      }
-    />
-    <link
-      :if={theme_links[:alternate]}
-      rel="stylesheet"
-      href={versioned_asset(theme_links.alternate, assigns[:asset_version])}
-      media={theme_links.alternate_media}
-      data-auto-theme-alternate
-    />
-    <script
-      :if={theme_links[:automatic?]}
-      defer
-      type="text/javascript"
-      src={versioned_asset("/js/theme-preference.js", assigns[:asset_version])}
-    >
-    </script>
+    <.theme_stylesheets {assigns} />
     <script
       :if={assigns[:public_shell] && assigns[:user_flag_preference_enabled?]}
       type="text/javascript"

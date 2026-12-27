@@ -7,38 +7,78 @@ defmodule EirinchanWeb.IpAccessAuthController do
   alias Eirinchan.Settings
   alias Eirinchan.SiteContact
   alias EirinchanWeb.AccessCookie
+  alias EirinchanWeb.PublicControllerHelpers
   alias EirinchanWeb.RequestMeta
+
+  def show(conn, %{"banned" => "1"}) do
+    request = auth_request(conn)
+
+    case Eirinchan.Bans.auth_ban_board(request) do
+      nil -> page(conn, effective_config())
+      board -> EirinchanWeb.PostController.auth_ban_page(conn, board, request)
+    end
+  end
 
   def show(conn, _params) do
     page(conn, effective_config())
   end
 
   defp page(conn, config, opts \\ []) do
-    conn
-    |> put_private(:skip_public_document_cache, true)
-    |> put_resp_header("cache-control", "private, no-store")
-    |> put_root_layout(false)
-    |> render(:show,
-      layout: false,
-      title: config.title,
-      message: config.message,
-      auth_path: request_path(conn, config),
-      redirect_url: redirect_url(conn),
-      error: opts[:error],
-      success: opts[:success] || false,
-      asset_version: conn.assigns[:asset_version],
-      contact_email: SiteContact.email()
-    )
+    conn =
+      conn
+      |> put_private(:skip_public_document_cache, true)
+      |> put_resp_header("cache-control", "private, no-store")
+
+    if inline?(conn) do
+      if opts[:success],
+        do: json(conn, %{redirect: redirect_url(conn)}),
+        else: json(conn, %{error: opts[:error]})
+    else
+      conn
+      |> put_root_layout(false)
+      |> render(:show,
+        layout: false,
+        title: config.title,
+        message: config.message,
+        auth_path: request_path(conn, config),
+        redirect_url: redirect_url(conn),
+        error: opts[:error],
+        success: opts[:success] || false,
+        primary_stylesheet: PublicControllerHelpers.primary_stylesheet(conn),
+        primary_stylesheet_id: "stylesheet",
+        public_shell: true,
+        body_data_stylesheet: PublicControllerHelpers.data_stylesheet(conn),
+        asset_version: conn.assigns[:asset_version],
+        contact_email: SiteContact.email()
+      )
+    end
+  end
+
+  defp inline?(conn) do
+    conn.method == "POST" and get_req_header(conn, "x-eirinchan-auth") == ["inline"]
+  end
+
+  defp auth_request(conn) do
+    RequestMeta.access_identity(conn)
+    |> Map.put(:user_agent, List.first(get_req_header(conn, "user-agent")))
   end
 
   def create(conn, _params) do
-    request =
-      RequestMeta.access_identity(conn)
-      |> Map.put(:user_agent, List.first(get_req_header(conn, "user-agent")))
+    request = auth_request(conn)
 
     case Eirinchan.Bans.auth_ban_board(request) do
-      nil -> authenticate(conn, request)
-      board -> EirinchanWeb.PostController.auth_ban_page(conn, board, request)
+      nil ->
+        authenticate(conn, request)
+
+      board ->
+        if inline?(conn) do
+          conn
+          |> put_resp_header("cache-control", "private, no-store")
+          |> put_status(:forbidden)
+          |> json(%{banned: true})
+        else
+          EirinchanWeb.PostController.auth_ban_page(conn, board, request)
+        end
     end
   end
 
@@ -46,6 +86,7 @@ defmodule EirinchanWeb.IpAccessAuthController do
     password =
       case conn.body_params do
         %{"password" => value} -> value
+        %{"access_code" => value} -> value
         _ -> nil
       end
 
