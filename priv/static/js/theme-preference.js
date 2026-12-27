@@ -43,11 +43,11 @@
     }
 
     document.querySelectorAll("div.styles a[data-style-name]").forEach(function (option) {
-      option.classList.toggle("selected", option.dataset.styleName === selected.label);
+      option.classList.toggle("selected", option.dataset.styleName === "Device Style");
     });
 
     document.querySelectorAll("[data-style-select] option").forEach(function (option) {
-      option.selected = option.value === selected.label;
+      option.selected = option.value === "Device Style";
     });
   }
 

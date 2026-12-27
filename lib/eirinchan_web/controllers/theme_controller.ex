@@ -9,7 +9,7 @@ defmodule EirinchanWeb.ThemeController do
 
   def update(conn, %{"theme" => theme} = params) do
     selected_theme =
-      if ThemeRegistry.valid_theme?(theme) do
+      if theme == "device" or ThemeRegistry.valid_theme?(theme) do
         theme
       else
         ThemeRegistry.default_theme()

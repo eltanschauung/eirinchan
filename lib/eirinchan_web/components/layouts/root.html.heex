@@ -130,10 +130,11 @@
         assigns[:show_nav_arrows_page] &&
         Map.get(assigns[:conn].cookies || %{}, "navarrows") != "false"
     } />
+    <% picker_label = if assigns[:auto_theme_dark], do: "Device Style", else: assigns[:theme_label] || "Yotsuba" %>
     <EirinchanWeb.PostComponents.options_shell
       :if={assigns[:public_shell] && assigns[:show_options_shell] != false}
       theme_options={assigns[:theme_options] || []}
-      theme_label={assigns[:theme_label] || "Yotsuba"}
+      theme_label={picker_label}
     />
     <EirinchanWeb.PostComponents.post_menu_shell
       :if={assigns[:public_shell] && assigns[:show_post_menu_shell] != false}
@@ -152,7 +153,7 @@
         <label for="theme-select">Style:</label>
         <select id="theme-select" name="theme">
           <%= for option <- @theme_options do %>
-            <option value={option.name} selected={@theme_name == option.name}>
+            <option value={option.name} selected={picker_label == option.label}>
               <%= option.label %>
             </option>
           <% end %>
@@ -166,7 +167,7 @@
     <%= if assigns[:public_shell] && !assigns[:hide_theme_switcher] && assigns[:show_styles_block] != false && assigns[:theme_options] && assigns[:theme_options] != [] do %>
       <EirinchanWeb.PostComponents.styles_block
         theme_options={@theme_options}
-        theme_label={@theme_label || "Yotsuba"}
+        theme_label={picker_label}
       />
     <% end %>
   </body>
