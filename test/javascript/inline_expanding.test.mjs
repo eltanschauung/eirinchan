@@ -87,3 +87,48 @@ test("zero disables the concurrency cap", async () => {
 
   assert.equal(window.document.querySelectorAll(".full-image[src]").length, 3);
 });
+
+test("left click animates from thumbnail width after load and collapse cancels it", async () => {
+  const window = await inlineExpandingWindow(1);
+  const thumb = window.document.querySelector("#image-1 .post-image");
+  thumb.style.width = "120px";
+  click(window, "image-1");
+  const full = window.document.querySelector("#image-1 .full-image");
+  full.style.width = "640px";
+  let cancelled = false;
+  let animation;
+  full.animate = (frames, options) => {
+    animation = {frames, options};
+    return {cancel() { cancelled = true; }};
+  };
+  assert.equal(full.style.display, "none");
+  full.dispatchEvent(new window.Event("load"));
+  assert.equal(animation.options.duration, 300);
+  assert.equal(animation.frames[0].width, "120px");
+  assert.equal(animation.frames[1].width, "640px");
+  click(window, "image-1");
+  assert.ok(cancelled);
+  assert.equal(thumb.style.display, "");
+
+  window.matchMedia = () => ({matches: true});
+  animation = null;
+  click(window, "image-1");
+  full.dispatchEvent(new window.Event("load"));
+  assert.equal(animation, null);
+  assert.equal(full.style.display, "");
+  window.close();
+});
+
+test("failed or cancelled downloads release the next image and ignore late loads", async () => {
+  const window = await inlineExpandingWindow(1);
+  const full = id => window.document.querySelector("#image-" + id + " .full-image");
+  for (const id of [1, 2, 3]) click(window, "image-" + id);
+  full(1).dispatchEvent(new window.Event("error"));
+  assert.equal(full(1).hasAttribute("src"), false);
+  assert.ok(full(2).hasAttribute("src"));
+  click(window, "image-2");
+  full(2).dispatchEvent(new window.Event("load"));
+  assert.equal(full(2).style.display, "none");
+  assert.ok(full(3).hasAttribute("src"));
+  window.close();
+});
