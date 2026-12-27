@@ -181,8 +181,7 @@ defmodule EirinchanWeb.PostController do
                params,
                board,
                request.remote_ip,
-               config: config,
-               user_agent: request[:user_agent]
+               Keyword.put(Eirinchan.BanCookie.match_options(request), :config, config)
              ) do
           {:ok, appeal} ->
             respond_appealed(conn, board, appeal, params, request, config)
@@ -556,7 +555,7 @@ defmodule EirinchanWeb.PostController do
 
     context =
       Bans.appeal_context_for_request(board, request.remote_ip, config,
-        user_agent: request[:user_agent]
+        Eirinchan.BanCookie.match_options(request)
       )
 
     if json_response?(conn) do
@@ -578,6 +577,16 @@ defmodule EirinchanWeb.PostController do
         appeal_error: appeal_error
       )
     end
+  end
+
+  def auth_ban_page(conn, board, request) do
+    config = EirinchanWeb.BoardRuntime.board_config(board, conn)
+    context = Bans.appeal_context_for_request(board, request.remote_ip, config,
+      Eirinchan.BanCookie.match_options(request))
+
+    conn
+    |> put_view(html: EirinchanWeb.PostHTML)
+    |> render_banned_page(board, request, config, context, [])
   end
 
   defp render_banned_page(conn, _board, _request, config, nil, opts) do

@@ -112,7 +112,7 @@ defmodule Eirinchan.Bans do
       end
 
     repo.all(query)
-    |> Enum.filter(&ban_matches?(&1, remote_ip, Keyword.get(opts, :user_agent)))
+    |> Enum.filter(&ban_matches?(&1, remote_ip, opts))
   end
 
   @spec active?(Ban.t(), DateTime.t()) :: boolean()
@@ -176,7 +176,7 @@ defmodule Eirinchan.Bans do
           not ban_applies_to_board?(ban, board) ->
             {:error, :not_found}
 
-          not ban_matches?(ban, remote_ip, Keyword.get(opts, :user_agent)) ->
+          not ban_matches?(ban, remote_ip, opts) ->
             {:error, :not_found}
 
           true ->
@@ -335,7 +335,29 @@ defmodule Eirinchan.Bans do
         where: ban.active == true and (is_nil(ban.board_id) or ban.board_id == ^board.id),
         order_by: [desc: ban.inserted_at]
     )
-    |> Enum.find(&(active?(&1) and ban_matches?(&1, remote_ip, Keyword.get(opts, :user_agent))))
+    |> Enum.find(&(active?(&1) and ban_matches?(&1, remote_ip, opts)))
+  end
+
+  # A site-wide login must remain available if any board still permits access.
+  def auth_ban_board(request) do
+    opts = Eirinchan.BanCookie.match_options(request)
+    ip = normalize_ip(request.remote_ip)
+
+    bans =
+      Repo.all(
+        from b in Ban,
+          where: b.active,
+          select:
+            struct(b, [:active, :expires_at, :board_id, :ip_subnet, :cookie_ref, :user_agent])
+      )
+      |> Enum.filter(&(active?(&1) and ban_matches?(&1, ip, opts)))
+
+    if bans != [] do
+      boards = Eirinchan.Boards.list_boards()
+
+      if Enum.all?(boards, fn board -> Enum.any?(bans, &ban_applies_to_board?(&1, board)) end),
+        do: List.first(boards)
+    end
   end
 
   @spec purge_expired(keyword()) :: non_neg_integer()
@@ -352,10 +374,11 @@ defmodule Eirinchan.Bans do
     count
   end
 
-  defp ban_matches?(ban, remote_ip, user_agent) do
-    agent = Eirinchan.ClientMetadata.user_agent(user_agent)
+  defp ban_matches?(ban, remote_ip, opts) do
+    agent = Eirinchan.ClientMetadata.user_agent(opts[:user_agent])
 
-    (not is_nil(agent) and not is_nil(ban.user_agent) and agent == ban.user_agent) or
+    (is_binary(ban.cookie_ref) and ban.cookie_ref in Keyword.get(opts, :cookie_refs, [])) or
+      (not is_nil(agent) and not is_nil(ban.user_agent) and agent == ban.user_agent) or
       ip_ban_matches?(ban, remote_ip)
   end
 

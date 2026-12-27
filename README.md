@@ -223,8 +223,15 @@ ban's board scope. The public ban response is unchanged. Existing User-Agent ban
 Uncheck it to remove that target. Common browser User-Agents can match unrelated users;
 this is not a unique device identifier. Older posts without a recorded agent
 leave that field blank rather than guessing. IP-less posts can use an agent-only
-ban. B24 requires a stored IP or subnet and bans only the subnet. It keeps the
-User-Agent in the private moderation record.
+ban.
+
+The Cookie field automatically targets a private identifier derived from the
+verified browser or IPAuth cookie. It cannot be used to sign in. Clear the field
+to omit that target. Older posts may have no recorded cookie. B24 targets the
+subnet and the recorded cookie, keeping the User-Agent as evidence only.
+Cookie matches follow normal board scope, expiration, appeals and unbans.
+When a ban covers every board, submitting the authentication form displays
+the regular ban page without issuing a new access grant.
 
 ## IPAuth
 

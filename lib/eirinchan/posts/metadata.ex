@@ -10,6 +10,7 @@ defmodule Eirinchan.Posts.Metadata do
       attrs
       |> normalize_post_identity(config)
       |> put_request_ip(request)
+      |> Map.put("cookie_ref", Eirinchan.BanCookie.target(request))
       |> Map.put("user_agent", Eirinchan.ClientMetadata.user_agent(request[:user_agent]))
       |> Eirinchan.AprilFoolsTeams.assign_team(config)
 

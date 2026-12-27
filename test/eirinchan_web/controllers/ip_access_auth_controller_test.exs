@@ -167,6 +167,71 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
              "secret-input"
   end
 
+  test "a banned access cookie follows network changes, shows the appeal page and cannot renew",
+       %{conn: conn} do
+    board = board_fixture()
+    auth = post(conn, "/auth", %{"password" => configured_password("door")})
+    token = auth.resp_cookies["eirinchan_access"].value
+
+    moved =
+      conn
+      |> Map.put(:remote_ip, {192, 0, 2, 15})
+      |> Plug.Test.put_req_cookie("eirinchan_access", token)
+
+    post_conn =
+      moved |> put_req_header("referer", "http://www.example.com/#{board.uri}/index.html")
+
+    assert %{"id" => id} =
+             post(post_conn, "/#{board.uri}/post", %{
+               "body" => "first",
+               "post" => "New Topic",
+               "json_response" => "1",
+               "cookie_ref" => "forged"
+             })
+             |> json_response(200)
+
+    {:ok, original} = Eirinchan.Posts.get_post(board, id)
+    assert byte_size(original.cookie_ref) == 43
+    refute original.cookie_ref == token
+
+    assert {:ok, ban} =
+             Eirinchan.Bans.create_ban(%{cookie_ref: original.cookie_ref, reason: "Cookie test"})
+
+    blocked = post(moved, "/auth", %{"password" => "door"})
+    html = html_response(blocked, 403)
+    assert html =~ "You are banned."
+    assert html =~ "Cookie test"
+    refute html =~ original.cookie_ref
+    refute blocked.resp_cookies["eirinchan_access"]
+    assert Eirinchan.AccessSession.resolve(token)
+
+    assert %{"error_code" => "banned"} =
+             post(post_conn, "/#{board.uri}/post", %{
+               "body" => "second",
+               "post" => "New Topic",
+               "json_response" => "1"
+             })
+             |> json_response(403)
+
+    assert {:ok, _} = Eirinchan.Bans.update_ban(ban, %{active: false})
+    assert html_response(post(moved, "/auth", %{"password" => "door"}), 200) =~ "Access granted."
+  end
+
+  test "a board ban leaves other boards accessible and a global ban blocks even a bad password",
+       %{conn: conn} do
+    board = board_fixture()
+    board_fixture()
+    ip = "192.0.2.9"
+    conn = %{conn | remote_ip: {192, 0, 2, 9}}
+    {:ok, _} = Eirinchan.Bans.create_ban(%{board_id: board.id, ip_subnet: ip})
+
+    assert html_response(post(conn, "/auth", %{"password" => configured_password("door")}), 200) =~
+             "Access granted."
+
+    {:ok, _} = Eirinchan.Bans.create_ban(%{ip_subnet: ip})
+    assert html_response(post(conn, "/auth", %{"password" => "wrong"}), 403) =~ "You are banned."
+  end
+
   test "invalid passwords return validation feedback", %{conn: conn} do
     {conn, log} = with_log(fn -> post(conn, "/auth", %{"password" => "wrong"}) end)
     assert html_response(conn, 422) =~ "Invalid password."

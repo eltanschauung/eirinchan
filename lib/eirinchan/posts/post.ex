@@ -10,6 +10,7 @@ defmodule Eirinchan.Posts.Post do
     field :subject, :string
     field :password, :string
     field :body, :string
+    field :cookie_ref, :string, redact: true
     field :user_agent, :string
     field :poll_question, :string
     field :poll_options, {:array, :string}, default: []
@@ -64,6 +65,7 @@ defmodule Eirinchan.Posts.Post do
       :subject,
       :password,
       :body,
+      :cookie_ref,
       :user_agent,
       :poll_question,
       :poll_options,

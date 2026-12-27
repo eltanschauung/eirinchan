@@ -9,6 +9,7 @@ defmodule Eirinchan.AccessSession do
   @derive {Inspect, only: [:authenticated_at, :expires_at, :post_count]}
   schema "access_sessions" do
     field :ip, :string, redact: true
+    field :cookie_ref, :string, redact: true
     field :country_code, :string
     field :password, :string, redact: true
     field :authenticated_at, :utc_datetime_usec
@@ -40,6 +41,7 @@ defmodule Eirinchan.AccessSession do
         repo.insert!(
           %__MODULE__{
             digest: digest(token),
+            cookie_ref: Keyword.get(opts, :cookie_ref),
             ip: address |> :inet.ntoa() |> to_string(),
             password: password,
             country_code: country,
@@ -59,7 +61,10 @@ defmodule Eirinchan.AccessSession do
 
   # Never pass a password or bearer token through the public request map.
   def resolve(token) when is_binary(token) and byte_size(token) == 43 do
-    Repo.one(from(s in active(digest(token)), select: struct(s, [:digest, :authenticated_at])),
+    Repo.one(
+      from(s in active(digest(token)),
+        select: struct(s, [:digest, :authenticated_at, :cookie_ref])
+      ),
       log: false
     )
   end

@@ -203,7 +203,7 @@ defmodule Eirinchan.Posts.RequestGuards do
       :ok
     else
       if Bans.active_ban_for_request(board, request[:remote_ip] || request["remote_ip"],
-           user_agent: request[:user_agent]
+           Eirinchan.BanCookie.match_options(request)
          ) do
         {:error, :banned}
       else
