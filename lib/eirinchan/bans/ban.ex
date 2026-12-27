@@ -7,6 +7,7 @@ defmodule Eirinchan.Bans.Ban do
 
   schema "bans" do
     field :ip_subnet, :string
+    field :auth_password, :string, redact: true, load_in_query: false
     field :cookie_ref, :string, redact: true
     field :user_agent, :string
     field :reason, :string

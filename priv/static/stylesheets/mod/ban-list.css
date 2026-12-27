@@ -130,6 +130,10 @@
   width: 15rem;
 }
 
+#banlist .banlist-col-password {
+  width: 15%;
+}
+
 #banlist .banlist-col-context {
   width: 9rem;
 }
@@ -281,7 +285,7 @@ a.banlist-key:focus-visible {
   border: 0 !important;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .banlist-opts {
     align-items: stretch;
   }

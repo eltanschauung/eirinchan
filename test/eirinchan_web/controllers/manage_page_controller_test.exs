@@ -323,6 +323,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
     assert page =~ ~s(class="banform")
     assert page =~ "Unban selected"
     assert page =~ ~s(data-banlist-url="/manage/bans/browser.json")
+    assert page =~ "IPAuth password"
     assert page =~ "/js/mod/ban-list.js"
     assert page =~ ~s(class="mod banlist-table" id="banlist")
     assert page =~ ~s(id="banlist-pagination-top")

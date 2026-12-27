@@ -25,6 +25,41 @@ defmodule Eirinchan.Bans do
     |> repo.insert()
   end
 
+  # Snapshot the original grant before a moderator optionally deletes the post.
+  # This field is never cast from form parameters or loaded with ordinary bans.
+  def create_post_ban(post, attrs) do
+    password =
+      Repo.one(
+        from c in Eirinchan.PostAuthContext,
+          where: c.post_id == ^post.id,
+          select: c.auth_password
+      )
+
+    %Ban{}
+    |> Ban.changeset(normalize_attrs(attrs))
+    |> Ecto.Changeset.put_change(:auth_password, password)
+    |> Repo.insert(log: false)
+  end
+
+  def admin_ban_rows(rows) do
+    ids = Enum.map(rows, & &1.id)
+
+    # B24 already preserves this evidence in its own private event.
+    passwords =
+      Repo.all(
+        from(b in Ban,
+          left_join: e in Eirinchan.Moderation.PostEvent,
+          on: e.ban_id == b.id and e.action == "ban24",
+          where: b.id in ^ids,
+          select: {b.id, coalesce(b.auth_password, e.auth_password)}
+        ),
+        log: false
+      )
+      |> Map.new()
+
+    Enum.map(rows, &Map.put(&1, :auth_password, passwords[&1.id]))
+  end
+
   @spec update_ban(Ban.t(), map(), keyword()) :: {:ok, Ban.t()} | {:error, Ecto.Changeset.t()}
   def update_ban(%Ban{} = ban, attrs, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
