@@ -40,6 +40,15 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
       theme_entry(dark_theme_identifier, registry) ||
         if(device?, do: theme_entry("tomorrow", registry))
 
+    # Seasonal defaults may deliberately use one stylesheet for every visitor.
+    # Only an explicit device preference needs a contrasting pair in that case.
+    {light_theme, dark_theme} =
+      if device? and light_theme.stylesheet == dark_theme.stylesheet do
+        {theme_entry("yotsuba", registry), theme_entry("tomorrow", registry)}
+      else
+        {light_theme, dark_theme}
+      end
+
     auto_theme? =
       is_nil(forced_theme_identifier) and is_nil(saved_theme_identifier) and
         not is_nil(dark_theme)

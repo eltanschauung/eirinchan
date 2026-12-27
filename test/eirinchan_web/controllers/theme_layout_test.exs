@@ -105,6 +105,21 @@ defmodule EirinchanWeb.ThemeLayoutTest do
     assert ["tomorrow"] = Floki.attribute(page, "#stylesheet", "data-auto-theme-dark-name")
   end
 
+  test "matching seasonal themes are overridden only for explicit Device Style", %{conn: conn} do
+    :ok = Eirinchan.Settings.persist_instance_config(%{
+      default_theme: "christmas",
+      default_theme_dark: "christmas"
+    })
+
+    page = conn |> get("/search.php?q=") |> html_response(200)
+    assert page =~ ~s(data-auto-theme-light-name="christmas")
+    assert page =~ ~s(data-auto-theme-dark-name="christmas")
+
+    page = conn |> put_req_cookie("theme", "device") |> get("/search.php?q=") |> html_response(200)
+    assert page =~ ~s(data-auto-theme-light-name="yotsuba")
+    assert page =~ ~s(data-auto-theme-dark-name="tomorrow")
+  end
+
   test "instance default dark theme is selected without a saved theme", %{conn: conn} do
     :ok = Eirinchan.Settings.persist_instance_config(%{default_theme_dark: "tomorrow"})
 
