@@ -130,6 +130,33 @@ defmodule Eirinchan.ThreadWatcherTest do
     assert summary.last_post_id == PublicIds.public_id(List.last(Repo.all(from_post(thread.id))))
   end
 
+  test "unseen replies to you rank above other unread threads, then read threads" do
+    board = board_fixture(%{uri: "watchorder"})
+    token = "token-watch-order-1234567890"
+    direct = thread_fixture(board, %{body: "My thread"})
+    ordinary = thread_fixture(board, %{body: "Other thread"})
+    read = thread_fixture(board, %{body: "Read thread"})
+    assert {:ok, _} = PostOwnership.record(token, direct.id)
+
+    for thread <- [direct, ordinary, read] do
+      assert {:ok, _} = ThreadWatcher.watch_thread(token, board.uri, thread.id)
+    end
+
+    mention = reply_fixture(board, direct, %{body: ">>#{PublicIds.public_id(direct)} reply"})
+    reply_fixture(board, ordinary, %{body: "Newer reply"})
+
+    order = fn -> Enum.map(ThreadWatcher.list_watch_summaries(token), & &1.thread_id) end
+    [a, b, c] = Enum.map([direct, ordinary, read], &PublicIds.public_id/1)
+    assert order.() == [a, b, c]
+
+    assert {:ok, 1} =
+             ThreadWatcher.acknowledge_mentions(token, board.uri, [PublicIds.public_id(mention)])
+
+    assert order.() == [b, a, c]
+    assert {:ok, _} = ThreadWatcher.mark_seen(token, board.uri, direct.id, mention.id)
+    assert [^b, _, _] = order.()
+  end
+
   test "watch_thread rejects a last-seen post from another thread" do
     board = board_fixture(%{uri: "watchseenscope", title: "Watch Seen Scope"})
     watched_thread = thread_fixture(board, %{body: "Watched"})

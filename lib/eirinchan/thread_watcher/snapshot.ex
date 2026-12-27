@@ -158,7 +158,10 @@ defmodule Eirinchan.ThreadWatcher.Snapshot do
       end
     end)
     |> Enum.sort_by(
-      fn summary -> {summary.unread_count > 0, summary.updated_at, summary.last_post_id} end,
+      fn summary ->
+        {summary.you_unread_count > 0, summary.unread_count > 0, summary.updated_at,
+         summary.last_post_id}
+      end,
       :desc
     )
   end
