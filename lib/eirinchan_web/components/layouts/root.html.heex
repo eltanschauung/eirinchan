@@ -126,7 +126,7 @@
         assigns[:show_nav_arrows_page] &&
         Map.get(assigns[:conn].cookies || %{}, "navarrows") != "false"
     } />
-    <% picker_label = if assigns[:auto_theme_dark], do: "Device Style", else: assigns[:theme_label] || "Yotsuba" %>
+    <% picker_label = if theme_links(assigns)[:alternate], do: "Device Style", else: assigns[:theme_label] || "Yotsuba" %>
     <EirinchanWeb.PostComponents.options_shell
       :if={assigns[:public_shell] && assigns[:show_options_shell] != false}
       theme_options={assigns[:theme_options] || []}

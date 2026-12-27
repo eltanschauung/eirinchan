@@ -42,12 +42,13 @@
       document.body.dataset.stylesheet = new URL(selected.href, window.location.href).pathname.split("/").pop();
     }
 
+    var pickerLabel = alternate ? "Device Style" : selected.label;
     document.querySelectorAll("div.styles a[data-style-name]").forEach(function (option) {
-      option.classList.toggle("selected", option.dataset.styleName === "Device Style");
+      option.classList.toggle("selected", option.dataset.styleName === pickerLabel);
     });
 
     document.querySelectorAll("[data-style-select] option").forEach(function (option) {
-      option.selected = option.value === "Device Style";
+      option.selected = option.value === pickerLabel;
     });
   }
 
