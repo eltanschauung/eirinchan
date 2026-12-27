@@ -9,7 +9,11 @@ defmodule EirinchanWeb.UserAgentBanControllerTest do
     post = thread_fixture(board)
 
     Repo.update_all(from(p in Posts.Post, where: p.id == ^post.id),
-      set: [user_agent: "Synthetic/1", ip_subnet: "192.0.2.20"]
+      set: [
+        user_agent: "Synthetic/1",
+        ip_subnet: "192.0.2.20",
+        cookie_ref: String.duplicate("a", 43)
+      ]
     )
 
     path = "/manage/boards/#{board.uri}/posts/#{post.public_id}/ban/browser"
@@ -17,6 +21,7 @@ defmodule EirinchanWeb.UserAgentBanControllerTest do
     doc = Floki.parse_document!(page)
     assert [_] = Floki.find(doc, "#ban_user_agent:not([checked]) + #user_agent[disabled]")
     assert page =~ ~s(value="Synthetic/1")
+    assert [String.duplicate("a", 43)] == Floki.attribute(doc, "#cookie_ref[type=text]", "value")
 
     result =
       conn
@@ -25,7 +30,8 @@ defmodule EirinchanWeb.UserAgentBanControllerTest do
       |> post(path, %{"board" => "*", "reason" => "test", "user_agent" => "Synthetic/1"})
 
     assert redirected_to(result)
-    assert [%{user_agent: nil}] = Bans.list_bans()
+    assert [%{user_agent: nil, cookie_ref: ref}] = Bans.list_bans()
+    assert ref == String.duplicate("a", 43)
 
     result =
       conn

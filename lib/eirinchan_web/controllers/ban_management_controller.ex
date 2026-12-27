@@ -37,6 +37,7 @@ defmodule EirinchanWeb.BanManagementController do
              mod_user_id: conn.assigns.current_moderator.id,
              ip_subnet: params["ip_subnet"],
              user_agent: params["user_agent"],
+             cookie_ref: params["cookie_ref"],
              reason: params["reason"],
              expires_at: params["expires_at"],
              length: params["length"],
@@ -69,6 +70,7 @@ defmodule EirinchanWeb.BanManagementController do
              Map.take(params, [
                "ip_subnet",
                "user_agent",
+               "cookie_ref",
                "reason",
                "expires_at",
                "length",

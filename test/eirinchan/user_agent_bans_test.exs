@@ -69,7 +69,7 @@ defmodule Eirinchan.UserAgentBansTest do
              )
   end
 
-  test "B24 bans only the subnet and retains private authentication evidence" do
+  test "B24 bans the subnet and browser cookie but keeps the User-Agent as evidence only" do
     board = board_fixture()
     moderator = moderator_fixture(%{role: "admin"})
 
@@ -85,6 +85,7 @@ defmodule Eirinchan.UserAgentBansTest do
                config: config,
                request: %{
                  remote_ip: {192, 0, 2, 20},
+                 browser_ref: Eirinchan.BrowserIdentity.reference("synthetic-browser"),
                  user_agent: "Synthetic/1",
                  country_code: "CA",
                  referer: "http://example.test/#{board.uri}/index.html"
@@ -97,6 +98,12 @@ defmodule Eirinchan.UserAgentBansTest do
              Posts.ban_subnet_and_delete_files(board, post.public_id, moderator, config: config)
 
     assert is_nil(ban.user_agent)
+    assert is_binary(ban.cookie_ref)
+    assert ban.cookie_ref == post.cookie_ref
+
+    assert Bans.active_ban_for_request(board, "198.51.100.1", cookie_refs: [ban.cookie_ref]).id ==
+             ban.id
+
     assert Bans.active_ban_for_request(board, "192.0.2.33", user_agent: "Other/1").id == ban.id
     refute Bans.active_ban_for_request(board, "198.51.100.1", user_agent: "Synthetic/1")
     assert event.user_agent == "Synthetic/1"

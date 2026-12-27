@@ -7,6 +7,7 @@ defmodule Eirinchan.Bans.Ban do
 
   schema "bans" do
     field :ip_subnet, :string
+    field :cookie_ref, :string, redact: true
     field :user_agent, :string
     field :reason, :string
     field :expires_at, :utc_datetime_usec
@@ -25,6 +26,7 @@ defmodule Eirinchan.Bans.Ban do
       :board_id,
       :mod_user_id,
       :ip_subnet,
+      :cookie_ref,
       :user_agent,
       :reason,
       :expires_at,
@@ -36,6 +38,7 @@ defmodule Eirinchan.Bans.Ban do
     |> validate_change(:user_agent, fn :user_agent, value ->
       if Eirinchan.ClientMetadata.user_agent(value), do: [], else: [user_agent: "is invalid"]
     end)
+    |> validate_format(:cookie_ref, ~r/\A[A-Za-z0-9_-]{43}\z/)
     |> validate_target()
     |> validate_change(:ip_subnet, fn :ip_subnet, value ->
       if Bans.valid_ip_mask?(value), do: [], else: [ip_subnet: "is invalid"]
@@ -47,8 +50,9 @@ defmodule Eirinchan.Bans.Ban do
 
   defp validate_target(changeset) do
     if get_field(changeset, :ip_subnet) in [nil, ""] and
-         get_field(changeset, :user_agent) in [nil, ""],
-       do: add_error(changeset, :ip_subnet, "IP or User-Agent is required"),
+         get_field(changeset, :user_agent) in [nil, ""] and
+         get_field(changeset, :cookie_ref) in [nil, ""],
+       do: add_error(changeset, :ip_subnet, "IP, User-Agent or Cookie is required"),
        else: changeset
   end
 

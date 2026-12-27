@@ -383,6 +383,7 @@ defmodule EirinchanWeb.ManagePageController do
            Bans.update_ban(ban, %{
              board_id: target_board_id,
              ip_subnet: Map.get(params, "ip_mask", ban.ip_subnet),
+             cookie_ref: Map.get(params, "cookie_ref", ban.cookie_ref),
              user_agent: selected_ban_agent(params),
              reason: params["reason"],
              length: params["length"],
@@ -1677,6 +1678,7 @@ defmodule EirinchanWeb.ManagePageController do
              board_id: target_board_id,
              mod_user_id: moderator.id,
              ip_subnet: Map.get(params, "ip_mask", ip),
+             cookie_ref: Map.get(params, "cookie_ref"),
              user_agent: selected_ban_agent(params),
              reason: params["reason"],
              length: params["length"],
@@ -1719,6 +1721,7 @@ defmodule EirinchanWeb.ManagePageController do
            Bans.update_ban(ban, %{
              board_id: target_board_id,
              ip_subnet: Map.get(params, "ip_mask", ban.ip_subnet),
+             cookie_ref: Map.get(params, "cookie_ref", ban.cookie_ref),
              user_agent: selected_ban_agent(params),
              reason: params["reason"],
              length: params["length"],
@@ -1797,6 +1800,7 @@ defmodule EirinchanWeb.ManagePageController do
              board_id: target_board_id,
              mod_user_id: moderator.id,
              ip_subnet: Map.get(params, "ip_mask", ip),
+             cookie_ref: Map.get(params, "cookie_ref"),
              user_agent: selected_ban_agent(params),
              reason: params["reason"],
              length: params["length"],
@@ -1846,6 +1850,7 @@ defmodule EirinchanWeb.ManagePageController do
            Bans.update_ban(ban, %{
              board_id: target_board_id,
              ip_subnet: Map.get(params, "ip_mask", ban.ip_subnet),
+             cookie_ref: Map.get(params, "cookie_ref", ban.cookie_ref),
              user_agent: selected_ban_agent(params),
              reason: params["reason"],
              length: params["length"],
@@ -2083,6 +2088,7 @@ defmodule EirinchanWeb.ManagePageController do
             ),
           "reason" => Map.get(params, "reason", ""),
           "ban_user_agent" => params["ban_user_agent"] in ["1", "true", "on"],
+          "cookie_ref" => Map.get(params, "cookie_ref", post.cookie_ref || ""),
           "user_agent" => Map.get(params, "user_agent", post.user_agent || ""),
           "public_message" => Map.get(params, "public_message", "0"),
           "message" => Map.get(params, "message", "USER WAS BANNED FOR THIS POST"),
@@ -2118,6 +2124,7 @@ defmodule EirinchanWeb.ManagePageController do
              board_id: target_board_id,
              mod_user_id: moderator.id,
              ip_subnet: Map.get(params, "ip", post.ip_subnet),
+             cookie_ref: Map.get(params, "cookie_ref", post.cookie_ref),
              user_agent: selected_ban_agent(params),
              reason: params["reason"],
              length: params["length"],
@@ -3331,16 +3338,17 @@ defmodule EirinchanWeb.ManagePageController do
     %{
       "ip_mask" => Map.get(params, "ip_mask", IpCrypt.cloak_ip(decoded_ip)),
       "ban_user_agent" => params["ban_user_agent"] in ["1", "true", "on"],
-      "user_agent" => Map.get(params, "user_agent", unique_recorded_agent(posts)),
+      "user_agent" => Map.get(params, "user_agent", unique_recorded_value(posts, :user_agent)),
+      "cookie_ref" => Map.get(params, "cookie_ref", unique_recorded_value(posts, :cookie_ref)),
       "reason" => Map.get(params, "reason", ""),
       "length" => Map.get(params, "length", ""),
       "board" => Map.get(params, "board", default_board_uri || "*")
     }
   end
 
-  defp unique_recorded_agent(posts) do
+  defp unique_recorded_value(posts, field) do
     case posts
-         |> Enum.map(&Map.get(&1, :user_agent))
+         |> Enum.map(&Map.get(&1, field))
          |> Enum.reject(&(&1 in [nil, ""]))
          |> Enum.uniq() do
       [agent] -> agent
@@ -3354,6 +3362,7 @@ defmodule EirinchanWeb.ManagePageController do
     %{
       "ip_mask" => IpCrypt.cloak_ip(ban.ip_subnet),
       "ban_user_agent" => ban.user_agent not in [nil, ""],
+      "cookie_ref" => ban.cookie_ref || "",
       "user_agent" => ban.user_agent || "",
       "reason" => ban.reason || "",
       "length" => "",
@@ -3597,6 +3606,7 @@ defmodule EirinchanWeb.ManagePageController do
           ),
         "reason" => Map.get(params, "reason", ""),
         "ban_user_agent" => params["ban_user_agent"] in ["1", "true", "on"],
+        "cookie_ref" => Map.get(params, "cookie_ref", post.cookie_ref || ""),
         "user_agent" => Map.get(params, "user_agent", post.user_agent || ""),
         "public_message" => Map.get(params, "public_message", "0"),
         "message" => Map.get(params, "message", "USER WAS BANNED FOR THIS POST"),
@@ -3699,6 +3709,7 @@ defmodule EirinchanWeb.ManagePageController do
           ban_form: %{
             "ip_mask" => Map.get(params, "ip_mask", IpCrypt.cloak_ip(ban.ip_subnet)),
             "ban_user_agent" => params["ban_user_agent"] in ["1", "true", "on"],
+            "cookie_ref" => Map.get(params, "cookie_ref", ban.cookie_ref || ""),
             "user_agent" => Map.get(params, "user_agent", ban.user_agent || ""),
             "reason" => Map.get(params, "reason", ban.reason || ""),
             "length" => Map.get(params, "length", ""),

@@ -32,6 +32,17 @@ defmodule EirinchanWeb.IpAccessAuthController do
   end
 
   def create(conn, _params) do
+    request =
+      RequestMeta.access_identity(conn)
+      |> Map.put(:user_agent, List.first(get_req_header(conn, "user-agent")))
+
+    case Eirinchan.Bans.auth_ban_board(request) do
+      nil -> authenticate(conn, request)
+      board -> EirinchanWeb.PostController.auth_ban_page(conn, board, request)
+    end
+  end
+
+  defp authenticate(conn, request) do
     password =
       case conn.body_params do
         %{"password" => value} -> value
@@ -46,7 +57,8 @@ defmodule EirinchanWeb.IpAccessAuthController do
         try do
           result =
             IpAccessAuth.authorize(ip, password, config,
-              previous: AccessCookie.read(conn),
+              previous: request.access_session,
+              cookie_ref: Eirinchan.BanCookie.target(request),
               config: Settings.effective_instance_config()
             )
 

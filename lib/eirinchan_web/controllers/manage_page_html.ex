@@ -37,6 +37,13 @@ defmodule EirinchanWeb.ManagePageHTML do
         <span class="unimportant">Exact match, independent of IP. Shared browser strings may affect other users.</span>
       </td>
     </tr>
+    <tr>
+      <th><label for="cookie_ref">Cookie</label></th>
+      <td>
+        <input type="text" name="cookie_ref" id="cookie_ref" size="43" maxlength="43" value={@form["cookie_ref"]} />
+        <span class="unimportant">Private browser identifier. Clear to omit from this ban.</span>
+      </td>
+    </tr>
     """
   end
 
