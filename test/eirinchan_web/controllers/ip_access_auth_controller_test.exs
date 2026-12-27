@@ -33,11 +33,71 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
     html = get(conn, "/auth") |> html_response(200)
 
     assert html =~ "IP Access Auth"
-    assert html =~ "/auth/yotsuba.css"
+    assert html =~ "/stylesheets/style.css"
+    refute html =~ "/auth/yotsuba.css"
+
+    assert [_] =
+             Floki.find(
+               Floki.parse_document!(html),
+               "form[autocomplete=off] input[type=password][autocomplete=off]"
+             )
+
     assert html =~ "Enter a password to gain access."
     refute html =~ "Theme"
     refute html =~ "Signed in as"
     assert html =~ ~s(href="mailto:example@example.com")
+  end
+
+  test "auth respects saved and automatic themes on first paint and failed HTML submissions", %{
+    conn: conn
+  } do
+    board_fixture(%{
+      uri: "b",
+      config_overrides: %{default_theme: "yotsuba", default_theme_dark: "tomorrow"}
+    })
+
+    auto = conn |> get("/auth") |> html_response(200) |> Floki.parse_document!()
+
+    assert Floki.attribute(auto, "link[data-auto-theme-alternate]", "media") == [
+             "(prefers-color-scheme: dark)"
+           ]
+
+    assert Floki.attribute(auto, "style#loading-background", "media") == [
+             "(prefers-color-scheme: dark)"
+           ]
+
+    for {key, value} <- [
+          {"theme", "tomorrow"},
+          {"board_themes", Jason.encode!(%{"b" => "tomorrow"}) |> URI.encode_www_form()}
+        ] do
+      themed = put_req_cookie(conn, key, value)
+
+      for html <- [
+            html_response(get(themed, "/auth"), 200),
+            html_response(post(themed, "/auth", %{"access_code" => "bad"}), 422)
+          ] do
+        doc = Floki.parse_document!(html)
+
+        assert ["/stylesheets/tomorrow.css" <> _] =
+                 Floki.attribute(doc, "link#stylesheet", "href")
+
+        assert ["all"] = Floki.attribute(doc, "style#loading-background", "media")
+        assert ["tomorrow.css"] = Floki.attribute(doc, "body", "data-stylesheet")
+      end
+    end
+  end
+
+  test "inline submissions share the normal credential checks and cookie", %{conn: conn} do
+    configured_password("door")
+    inline = put_req_header(conn, "x-eirinchan-auth", "inline")
+    failed = post(inline, "/auth", %{"password" => "wrong"})
+    assert json_response(failed, 422) == %{"error" => "Invalid password."}
+    refute failed.resp_cookies["eirinchan_access"]
+    result = post(inline, "/auth", %{"password" => "door", "return_to" => "//outside.example"})
+    assert json_response(result, 200) == %{"redirect" => "/"}
+    assert result.resp_cookies["eirinchan_access"].http_only
+    assert [cache] = get_resp_header(result, "cache-control")
+    assert cache =~ "no-store"
   end
 
   test "auth contact email comes from instance config", %{conn: conn} do
@@ -80,7 +140,7 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
     body = html_response(post_conn, 200)
     assert body =~ "Access granted."
     assert body =~ ~s(data-redirect-url="/")
-    assert body =~ ~s(src="/js/auth-redirect.js")
+    assert body =~ ~s(src="/js/auth-redirect.js)
     refute body =~ "setTimeout(function"
 
     assert [] == Eirinchan.Repo.all(IpAccessEntry)
@@ -230,6 +290,15 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
 
     {:ok, _} = Eirinchan.Bans.create_ban(%{ip_subnet: ip})
     assert html_response(post(conn, "/auth", %{"password" => "wrong"}), 403) =~ "You are banned."
+
+    blocked =
+      conn
+      |> put_req_header("x-eirinchan-auth", "inline")
+      |> post("/auth", %{"password" => "door"})
+
+    assert json_response(blocked, 403) == %{"banned" => true}
+    refute blocked.resp_cookies["eirinchan_access"]
+    assert html_response(get(conn, "/auth?banned=1"), 403) =~ "You are banned."
   end
 
   test "invalid passwords return validation feedback", %{conn: conn} do

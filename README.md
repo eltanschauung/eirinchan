@@ -235,7 +235,9 @@ the regular ban page without issuing a new access grant.
 
 ## IPAuth
 
-Fresh installations include `/auth` and its standalone stylesheet. Set
+The built-in `/auth` page follows the same saved theme and automatic light or
+dark preference as the public pages. It updates sign-in status in place when
+JavaScript is available and supports ordinary form submissions without it. Set
 `ip_access_passwords` to a list of shared access codes in instance settings.
 The empty default accepts no code. Enable `ipaccess` on boards that require
 access to post. Configure the form with `ip_access_auth.auth_path`, `title`

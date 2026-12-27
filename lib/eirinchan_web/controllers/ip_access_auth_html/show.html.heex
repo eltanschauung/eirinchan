@@ -1,121 +1,82 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="en" class={if assigns[:mobile_client?], do: "mobile-style", else: "desktop-style"}>
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=yes" />
+    <EirinchanWeb.Layouts.theme_background {assigns} />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <title>{@title}</title>
     <link
       rel="icon"
-      type="image/x-icon"
       href={EirinchanWeb.Layouts.versioned_asset("/auth/favicon.ico", @asset_version)}
     />
     <link
       rel="stylesheet"
-      href={EirinchanWeb.Layouts.versioned_asset("/auth/yotsuba.css", @asset_version)}
+      href={EirinchanWeb.Layouts.versioned_asset("/stylesheets/style.css", @asset_version)}
     />
-    <style>
-      body {
-        text-align: center;
-        font-family: tahoma;
-      }
-
-      img {
-        max-width: 25em;
-        display: block;
-        margin: 0 auto;
-      }
-
-      .footer {
-        text-align: center;
-        margin-top: 12%;
-      }
-
-      .footer hr {
-        border: 1px color #8b8b78;
-      }
-
-      .footer p2 {
-        font-size: 12pt;
-      }
-
-      .footer p1 {
-        font-size: 8pt;
-      }
-
-      .password-form form {
-        display: inline-block;
-      }
-
-      .error-message {
-        color: #800000;
-        margin-top: 1em;
-        font-weight: 700;
-      }
-
-      @media (max-width: 600px) {
-        img {
-          max-width: 90%;
-        }
-
-        input[type="password"] {
-          max-width: 90%;
-        }
-      }
-
-      input[type="password"] {
-        width: 20em;
-        border: 1px solid #ccc;
-      }
-    </style>
+    <EirinchanWeb.Layouts.theme_stylesheets {assigns} />
+    <link
+      :for={css <- EirinchanWeb.PublicControllerHelpers.extra_stylesheets()}
+      rel="stylesheet"
+      href={EirinchanWeb.Layouts.versioned_asset(css, @asset_version)}
+    />
+    <link
+      rel="stylesheet"
+      href={EirinchanWeb.Layouts.versioned_asset("/auth/page.css", @asset_version)}
+    />
+    <script
+      defer
+      src={EirinchanWeb.Layouts.versioned_javascript("/js/auth-redirect.js", @asset_version)}
+    >
+    </script>
   </head>
-  <body data-redirect-url={if @success, do: @redirect_url}>
-    <img
-      alt=""
-      src={EirinchanWeb.Layouts.versioned_asset("/auth/authlanding2.png", @asset_version)}
-    />
-    <p>{@message}</p>
-    <div class="password-form">
-      <form action={@auth_path} method="post">
+  <body
+    class="8chan vichan auth-page"
+    data-stylesheet={@body_data_stylesheet}
+    data-redirect-url={if @success, do: @redirect_url}
+  >
+    <main aria-label={@title}>
+      <img
+        class="auth-logo"
+        alt=""
+        width="1000"
+        height="1210"
+        src={EirinchanWeb.Layouts.versioned_asset("/auth/authlanding2.png", @asset_version)}
+      />
+      <p id="auth-prompt">{@message}</p>
+      <form id="auth-form" action={@auth_path} method="post" autocomplete="off">
         <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
         <input type="hidden" name="return_to" value={@redirect_url} />
         <input
           type="password"
-          name="password"
-          aria-label="Password"
+          name="access_code"
+          aria-label="Access code"
+          aria-describedby="auth-prompt auth-status"
           maxlength="1024"
           required
-          autocomplete="current-password"
+          autocomplete="off"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
+          data-1p-ignore=""
+          data-lpignore="true"
+          data-bwignore=""
+          data-form-type="other"
+          disabled={@success}
         />
-        <button type="submit">Enter</button>
+        <button type="submit" disabled={@success}>Enter</button>
       </form>
-    </div>
-
-    <p :if={@success}>Access granted.</p>
-    <p :if={@error} class="error-message">{@error}</p>
-
-    <br />
-    <div
-      id="redirectHandle"
-      style={
-        if @success,
-          do: "text-align:center;visibility:visible",
-          else: "text-align:center;visibility:hidden"
-      }
-    >
-      <p2>Correct. Not being redirected? Click <a href={@redirect_url}>Here</a>.</p2>
-    </div>
-    <div class="footer">
+      <div class="auth-feedback">
+        <p id="auth-status" role="status" aria-atomic="true">
+          {if @success, do: "Access granted.", else: @error}
+        </p>
+        <a id="auth-continue" href={@redirect_url} hidden={!@success}>Continue</a>
+      </div>
+    </main>
+    <footer>
       <hr />
-      <p1>Ray ID 810 - <a href={"mailto:" <> @contact_email}>Contact</a></p1><br />
-      <p2>Performance &amp; Security by 無下限</p2>
-    </div>
-
-    <script
-      :if={@success}
-      defer
-      src={EirinchanWeb.Layouts.versioned_asset("/js/auth-redirect.js", @asset_version)}
-    >
-    </script>
+      <small>Ray ID 810 – <a href={"mailto:" <> @contact_email}>Contact</a></small>
+      <div>Performance &amp; Security by 無下限</div>
+    </footer>
   </body>
 </html>

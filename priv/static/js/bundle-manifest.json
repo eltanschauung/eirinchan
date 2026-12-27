@@ -168,10 +168,10 @@
     {
       "label": "maintained:js/auth-redirect.js",
       "output": "priv/static/js/auth-redirect.js",
-      "output_bytes": 256,
+      "output_bytes": 1842,
       "public_path": "/js/auth-redirect.js",
-      "sha256": "4d72706ce48d9ea4e19e634dc4d509b324f7a53123cd1628f7cedfeb36438dfc",
-      "source_bytes": 542,
+      "sha256": "d97c32f8428b3126ac257fee093dfd3303e490c231ca9fb82916e3ded3f66c03",
+      "source_bytes": 3145,
       "sources": [
         "assets/js/auth-redirect.js"
       ]

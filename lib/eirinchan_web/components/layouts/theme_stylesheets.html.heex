@@ -1,0 +1,35 @@
+<% theme_links = theme_links(assigns) %>
+<link
+  :if={assigns[:primary_stylesheet]}
+  phx-track-static={!assigns[:public_shell]}
+  rel="stylesheet"
+  id={assigns[:primary_stylesheet_id]}
+  href={versioned_asset(assigns[:primary_stylesheet], assigns[:asset_version])}
+  media={theme_links[:primary_media]}
+  data-auto-theme-light-name={assigns[:auto_theme_light] && assigns[:auto_theme_light].name}
+  data-auto-theme-light-label={assigns[:auto_theme_light] && assigns[:auto_theme_light].label}
+  data-auto-theme-light-href={
+    assigns[:auto_theme_light] &&
+      versioned_asset(assigns[:auto_theme_light].stylesheet, assigns[:asset_version])
+  }
+  data-auto-theme-dark-name={assigns[:auto_theme_dark] && assigns[:auto_theme_dark].name}
+  data-auto-theme-dark-label={assigns[:auto_theme_dark] && assigns[:auto_theme_dark].label}
+  data-auto-theme-dark-href={
+    assigns[:auto_theme_dark] &&
+      versioned_asset(assigns[:auto_theme_dark].stylesheet, assigns[:asset_version])
+  }
+/>
+<link
+  :if={theme_links[:alternate]}
+  rel="stylesheet"
+  href={versioned_asset(theme_links.alternate, assigns[:asset_version])}
+  media={theme_links.alternate_media}
+  data-auto-theme-alternate
+/>
+<script
+  :if={theme_links[:automatic?]}
+  defer
+  type="text/javascript"
+  src={versioned_asset("/js/theme-preference.js", assigns[:asset_version])}
+>
+</script>
