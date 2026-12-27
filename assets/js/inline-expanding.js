@@ -49,7 +49,7 @@
   }
 
   function showImage(thumbnail, image) {
-    var start = window.getComputedStyle(thumbnail).width;
+    var start = thumbnail.getBoundingClientRect();
     thumbnail.style.display = "none";
     image.style.display = "";
 
@@ -57,12 +57,19 @@
       return;
     }
 
-    // Animate the rendered width so the post grows with the image and max-width still applies.
-    var end = window.getComputedStyle(image).width;
-    if (parseFloat(start) > 0 && parseFloat(end) > parseFloat(start)) {
-      var animation = image.animate([{width: start}, {width: end}], {
-        duration: 300,
-        easing: "ease-out"
+    // Keep the final layout throughout. Animating width makes shrink-to-fit
+    // replies apply the image's percentage max-width twice until the last frame.
+    var end = image.getBoundingClientRect();
+    if (start.width > 0 && end.width > start.width) {
+      var scale = start.width / end.width;
+      var x = start.left - end.left;
+      var y = start.top - end.top;
+      var animation = image.animate([
+        {transformOrigin: "top left", transform: "translate(" + x + "px, " + y + "px) scale(" + scale + ")"},
+        {transformOrigin: "top left", transform: "none"}
+      ], {
+        duration: 100,
+        easing: "cubic-bezier(0.25, 1, 0.35, 1)"
       });
       $(image).data("inlineAnimation", animation);
     }

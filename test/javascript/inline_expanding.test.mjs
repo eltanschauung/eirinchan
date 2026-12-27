@@ -91,10 +91,10 @@ test("zero disables the concurrency cap", async () => {
 test("left click animates from thumbnail width after load and collapse cancels it", async () => {
   const window = await inlineExpandingWindow(1);
   const thumb = window.document.querySelector("#image-1 .post-image");
-  thumb.style.width = "120px";
+  thumb.getBoundingClientRect = () => ({width: 120, left: 25, top: 45});
   click(window, "image-1");
   const full = window.document.querySelector("#image-1 .full-image");
-  full.style.width = "640px";
+  full.getBoundingClientRect = () => ({width: 640, left: 20, top: 30});
   let cancelled = false;
   let animation;
   full.animate = (frames, options) => {
@@ -103,9 +103,10 @@ test("left click animates from thumbnail width after load and collapse cancels i
   };
   assert.equal(full.style.display, "none");
   full.dispatchEvent(new window.Event("load"));
-  assert.equal(animation.options.duration, 300);
-  assert.equal(animation.frames[0].width, "120px");
-  assert.equal(animation.frames[1].width, "640px");
+  assert.equal(animation.options.duration, 100);
+  assert.equal(animation.frames[0].transform, "translate(5px, 15px) scale(0.1875)");
+  assert.equal(animation.frames[1].transform, "none");
+  assert.ok(animation.frames.every(frame => frame.transformOrigin === "top left" && !("width" in frame)));
   click(window, "image-1");
   assert.ok(cancelled);
   assert.equal(thumb.style.display, "");
