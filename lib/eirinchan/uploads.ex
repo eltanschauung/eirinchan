@@ -1033,7 +1033,7 @@ defmodule Eirinchan.Uploads do
   end
 
   defp render_image_preview(source, destination, config, metadata, op?) do
-    with :ok <- generate_image_thumbnail(source, destination, config, op?),
+    with :ok <- generate_image_thumbnail(source, destination, config, metadata, op?),
          :ok <- maybe_compress_jpeg_thumbnail(destination, config) do
       if Map.get(metadata, :spoiler),
         do: generate_spoiler_thumbnail(destination, config),
@@ -1041,8 +1041,11 @@ defmodule Eirinchan.Uploads do
     end
   end
 
-  defp generate_image_thumbnail(source, destination, config, op?) do
+  defp generate_image_thumbnail(source, destination, config, metadata, op?) do
     cond do
+      animated_gif_thumb?(source, config) and large_gif_preview?(metadata, config) ->
+        generate_scaled_gif(source, destination, config, op?)
+
       animated_gif_thumb?(source, config) ->
         generate_animated_gif_thumbnail(source, destination, config, op?)
 
@@ -1063,6 +1066,55 @@ defmodule Eirinchan.Uploads do
           {_output, 0} -> :ok
           _ -> {:error, :upload_failed}
         end
+    end
+  end
+
+  # ImageMagick coalesces full-size Q16 RGBA frames before resizing. Switch
+  # renderers when that sequence alone could exceed its 256 MiB memory limit.
+  defp large_gif_preview?(%{image_width: w, image_height: h}, config)
+       when is_integer(w) and is_integer(h) do
+    w * h * config.thumb_keep_animation_frames * 8 > 256 * 1024 * 1024
+  end
+
+  defp large_gif_preview?(_, _), do: false
+
+  defp generate_scaled_gif(source, destination, config, op?) do
+    ffmpeg = get_in(config, [:webm, :ffmpeg_path]) || "ffmpeg"
+
+    {w, h} =
+      if op?,
+        do: {config.thumb_op_width, config.thumb_op_height},
+        else: {config.thumb_width, config.thumb_height}
+
+    # Buffer only thumbnail-sized frames for palette generation.
+    frames = min(config.thumb_keep_animation_frames, max(1, div(16_777_216, max(w * h, 1))))
+
+    filter =
+      "trim=end_frame=#{frames},scale=#{w}:#{h}:force_original_aspect_ratio=decrease:flags=lanczos," <>
+        "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer"
+
+    args =
+      ~w(-nostdin -y -v error -max_pixels 16777216 -codec_whitelist gif -f gif -i) ++
+        [
+          source,
+          "-vf",
+          filter,
+          "-fps_mode",
+          "passthrough",
+          "-loop",
+          "0",
+          "-frames:v",
+          to_string(frames),
+          destination
+        ]
+
+    case Command.run(ffmpeg, args, stderr_to_stdout: true) do
+      {_, 0} ->
+        :ok
+
+      {_, status} ->
+        Logger.warning("Scaled GIF thumbnail conversion exited with status #{status}")
+        {:error, :upload_failed}
     end
   end
 
