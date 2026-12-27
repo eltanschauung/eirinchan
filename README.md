@@ -223,7 +223,8 @@ ban's board scope. The public ban response is unchanged. Existing User-Agent ban
 Uncheck it to remove that target. Common browser User-Agents can match unrelated users;
 this is not a unique device identifier. Older posts without a recorded agent
 leave that field blank rather than guessing. IP-less posts can use an agent-only
-ban. B24 retains its existing requirement for a stored IP/subnet.
+ban. B24 requires a stored IP or subnet and bans only the subnet. It keeps the
+User-Agent in the private moderation record.
 
 IP-access grants store the supplied plaintext password and up to ten distinct
 User-Agents in private database fields. Authentication with the same network and
