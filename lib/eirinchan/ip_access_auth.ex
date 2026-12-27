@@ -1,10 +1,9 @@
 defmodule Eirinchan.IpAccessAuth do
   @moduledoc false
 
-  alias Eirinchan.AccessList
+  alias Eirinchan.AccessSession
   alias Eirinchan.IpMatching
 
-  @default_passwords []
   @config_keys %{
     "auth_path" => :auth_path,
     "global_max_attempts" => :global_max_attempts,
@@ -13,7 +12,6 @@ defmodule Eirinchan.IpAccessAuth do
     "max_attempts" => :max_attempts,
     "message" => :message,
     "passwords" => :passwords,
-    "theme" => :theme,
     "title" => :title,
     "window_seconds" => :window_seconds
   }
@@ -22,45 +20,21 @@ defmodule Eirinchan.IpAccessAuth do
           optional(:auth_path) => binary(),
           optional(:passwords) => binary() | [binary()],
           optional(:message) => binary(),
-          optional(:theme) => binary(),
           optional(:title) => binary()
         }
 
   def default_config do
-    %{
-      auth_path: "/auth",
-      global_max_attempts: 100,
-      grant_ttl_hours: 168,
-      lockout_seconds: 900,
-      max_attempts: 5,
-      passwords: @default_passwords,
-      message: "Enter a password to gain access.",
-      theme: "ipaccessauth",
-      title: "IP Access Authentication",
-      window_seconds: 300
-    }
+    Map.put(Eirinchan.Runtime.Config.default_config().ip_access_auth, :passwords, [])
   end
 
   def effective_config(config \\ %{}) do
     config
     |> Map.new(fn {key, value} -> {normalize_key(key), value} end)
-    |> Map.take([
-      :auth_path,
-      :global_max_attempts,
-      :grant_ttl_hours,
-      :lockout_seconds,
-      :max_attempts,
-      :message,
-      :theme,
-      :passwords,
-      :title,
-      :window_seconds
-    ])
+    |> Map.take(Map.values(@config_keys))
     |> then(&Map.merge(default_config(), &1))
     |> Map.update!(:auth_path, &normalize_auth_path/1)
     |> Map.update!(:passwords, &normalized_passwords/1)
     |> Map.update!(:message, &normalize_message/1)
-    |> Map.update!(:theme, &normalize_theme_name/1)
     |> Map.update!(:title, &normalize_title/1)
     |> Map.update!(:global_max_attempts, &positive_integer(&1, 100))
     |> Map.update!(:grant_ttl_hours, &positive_integer(&1, 168))
@@ -70,7 +44,7 @@ defmodule Eirinchan.IpAccessAuth do
   end
 
   def auth_path(config \\ %{}) do
-    effective_config(config).auth_path
+    normalize_auth_path(Map.get(config, :auth_path) || Map.get(config, "auth_path") || "/auth")
   end
 
   def configured_for_path?(request_path, config \\ %{}) when is_binary(request_path) do
@@ -80,9 +54,12 @@ defmodule Eirinchan.IpAccessAuth do
   def authorize(ip, password, config \\ %{}, opts \\ [])
 
   def authorize(ip, password, config, opts) when is_binary(password) do
-    config = effective_config(config)
-    normalized_password = password |> String.trim() |> String.downcase()
-    passwords = normalized_passwords(Map.get(config, :passwords, @default_passwords))
+    passwords = effective_config(config).passwords
+
+    normalized_password =
+      if byte_size(password) <= 1024 and String.valid?(password),
+        do: password |> String.trim() |> String.downcase(),
+        else: ""
 
     cond do
       normalized_password == "" ->
@@ -99,10 +76,13 @@ defmodule Eirinchan.IpAccessAuth do
         {:error, :invalid_password}
 
       true ->
-        do_authorize(ip, String.trim(password), config, opts)
+        AccessSession.issue(ip, String.trim(password), opts)
     end
   end
 
+  def authorize(_, _, _, _), do: {:error, :password_required}
+
+  # Subnets are still used for moderation and throttle buckets, never new grants.
   def subnet_for_ip(ip) do
     with {:ok, parsed} <- IpMatching.parse_ip(ip) do
       case parsed do
@@ -116,21 +96,6 @@ defmodule Eirinchan.IpAccessAuth do
       end
     else
       _ -> {:error, :invalid_ip}
-    end
-  end
-
-  defp do_authorize(ip, password, config, opts) do
-    with {:ok, subnet} <- subnet_for_ip(ip),
-         {:ok, _entry} <-
-           AccessList.record_access(
-             subnet,
-             password,
-             Keyword.put(opts, :grant_ttl_hours, config.grant_ttl_hours)
-           ) do
-      {:ok, %{subnet: subnet}}
-    else
-      {:error, :invalid_ip} -> {:error, :invalid_ip}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -157,7 +122,7 @@ defmodule Eirinchan.IpAccessAuth do
     else
       cleaned = "/" <> String.trim(path, "/")
 
-      if String.contains?(cleaned, "..") do
+      if String.contains?(cleaned, "..") or not Regex.match?(~r|\A/[a-zA-Z0-9_./-]+\z|, cleaned) do
         "/auth"
       else
         cleaned
@@ -172,16 +137,6 @@ defmodule Eirinchan.IpAccessAuth do
     |> case do
       "" -> default_config().message
       message -> message
-    end
-  end
-
-  defp normalize_theme_name(value) do
-    value
-    |> to_string()
-    |> String.trim()
-    |> case do
-      "" -> default_config().theme
-      theme -> theme
     end
   end
 
@@ -214,16 +169,13 @@ defmodule Eirinchan.IpAccessAuth do
   end
 
   defp normalized_passwords(value) do
-    passwords =
-      value
-      |> to_string()
-      |> String.split(",", trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.reject(&String.starts_with?(&1, "hmac-sha256:v1:"))
-      |> Enum.map(&String.downcase/1)
-      |> Enum.uniq()
-
-    passwords
+    value
+    |> to_string()
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.reject(&String.starts_with?(&1, "hmac-sha256:v1:"))
+    |> Enum.map(&String.downcase/1)
+    |> Enum.uniq()
   end
 end

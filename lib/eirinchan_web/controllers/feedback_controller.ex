@@ -8,7 +8,7 @@ defmodule EirinchanWeb.FeedbackController do
   alias EirinchanWeb.RequestMeta
 
   def create(conn, params) do
-    request = RequestMeta.public_identity(conn)
+    request = RequestMeta.access_identity(conn)
 
     case Submission.submit(params, request) do
       {:ok, _entry} ->

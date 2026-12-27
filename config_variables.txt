@@ -187,7 +187,7 @@ Canonical keys
 - ip_access_auth.lockout_seconds
 - ip_access_auth.max_attempts
 - ip_access_auth.message
-- ip_access_auth.theme
+- ip_access_auth.title
 - ip_access_auth.window_seconds
 - threads_per_page
 - max_pages

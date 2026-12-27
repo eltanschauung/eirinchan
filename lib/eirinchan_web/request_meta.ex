@@ -23,6 +23,10 @@ defmodule EirinchanWeb.RequestMeta do
     end
   end
 
+  def access_identity(conn) do
+    Map.put(public_identity(conn), :access_session, EirinchanWeb.AccessCookie.read(conn))
+  end
+
   def public_identity(conn) do
     %{
       remote_ip: effective_remote_ip(conn),

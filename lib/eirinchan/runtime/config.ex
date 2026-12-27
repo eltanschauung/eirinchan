@@ -246,7 +246,7 @@ defmodule Eirinchan.Runtime.Config do
       lockout_seconds: 900,
       max_attempts: 5,
       message: "Enter a password to gain access.",
-      theme: "ipaccessauth",
+      title: "IP Access Authentication",
       window_seconds: 300
     },
     threads_per_page: 10,

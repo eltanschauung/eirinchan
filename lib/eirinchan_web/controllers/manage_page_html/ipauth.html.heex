@@ -1,0 +1,26 @@
+<header>
+  <h1>IPAuth entries</h1>
+  <p><a href={~p"/manage"}>Manage</a></p>
+</header>
+<p>Cookie grants show the address at sign-in. Older grants show the recorded subnet.</p>
+<p :if={@entries == []}>No entries on this page.</p>
+<table :if={@entries != []} class="mod">
+  <thead>
+    <tr>
+      <th>IP</th><th>Country</th><th>Password used</th><th>Grant</th><th>Authenticated (UTC)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr :for={[ip, country, password, kind, granted] <- @entries}>
+      <td>{ip}</td>
+      <td>{if country, do: String.upcase(country), else: "Unknown"}</td>
+      <td><code>{password || "Unknown"}</code></td>
+      <td>{kind}</td>
+      <td>{if granted, do: Calendar.strftime(granted, "%Y-%m-%d %H:%M:%S"), else: "Unknown"}</td>
+    </tr>
+  </tbody>
+</table>
+<p>
+  <a :if={@page > 1} href={~p"/manage/ipauth?page=#{@page - 1}"}>Previous</a>
+  <a :if={@more?} href={~p"/manage/ipauth?page=#{@page + 1}"}>Next</a>
+</p>

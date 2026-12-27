@@ -56,26 +56,39 @@ defmodule Eirinchan.IpAccessAuthTest do
     assert IpAccessAuth.subnet_for_ip("2001:db8:abcd:1234::1") == {:ok, "2001:db8:abcd::/48"}
   end
 
-  test "refreshes one expiring authorization per subnet" do
-    config = %{passwords: "door", auth_path: "/auth"}
+  test "a renewal rotates the token without restarting the wait or granting a subnet" do
+    config = %{passwords: "door"}
+    ip = {203, 0, 113, 9}
+    assert {:ok, token} = IpAccessAuth.authorize(ip, "door", config)
+    refute Eirinchan.AccessList.allowed_for_posting?(ip)
+    session = Eirinchan.AccessSession.resolve(token)
+    assert session.digest == :crypto.hash(:sha256, token)
+    assert is_nil(session.password)
+    assert {:ok, next} = IpAccessAuth.authorize(ip, "Door", config, previous: session)
+    assert token != next
+    refute Eirinchan.AccessSession.resolve(token)
+    assert Eirinchan.AccessSession.resolve(next).authenticated_at == session.authenticated_at
+    Repo.update_all(Eirinchan.AccessSession, set: [expires_at: DateTime.utc_now()])
+    refute Eirinchan.AccessSession.resolve(next)
+    Eirinchan.AccessList.cleanup()
+    refute Repo.exists?(Eirinchan.AccessSession)
+  end
 
-    assert {:ok, %{subnet: "203.0.113.0/24"}} =
-             IpAccessAuth.authorize({203, 0, 113, 9}, "door", config)
+  test "rotated cookies cannot be used to commit a post after preflight" do
+    config = %{passwords: ["one", "two"]}
+    ip = {203, 0, 113, 9}
+    {:ok, token} = IpAccessAuth.authorize(ip, "one", config)
+    session = Eirinchan.AccessSession.resolve(token)
+    {:ok, _} = IpAccessAuth.authorize(ip, "two", config, previous: session)
 
-    assert {:ok, %{subnet: "203.0.113.0/24"}} =
-             IpAccessAuth.authorize({203, 0, 113, 9}, "door", config)
-
-    entries =
-      Repo.all(from entry in IpAccessEntry, order_by: [asc: entry.granted_at, asc: entry.ip])
-
-    assert [%IpAccessEntry{} = entry] = entries
-    assert entry.ip == "203.0.113.0/24"
-    assert Eirinchan.CredentialHash.verify("door", entry.password, :ip_access)
-    assert entry.password == "door"
+    assert {:error, :ipaccess} =
+             Repo.transaction(fn ->
+               Eirinchan.AccessList.lock_post_grant(%{access_session: session}, Repo)
+             end)
   end
 
   test "uses supplied password list" do
-    assert {:ok, %{subnet: "203.0.113.0/24"}} =
+    assert {:ok, _token} =
              IpAccessAuth.authorize({203, 0, 113, 9}, "dbpass", %{passwords: ["dbpass"]})
 
     assert {:error, :invalid_password} =

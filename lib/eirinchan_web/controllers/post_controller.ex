@@ -81,7 +81,7 @@ defmodule EirinchanWeb.PostController do
   end
 
   defp post_request(conn) do
-    RequestMeta.public_identity(conn)
+    RequestMeta.access_identity(conn)
     |> Map.merge(%{
       referer: List.first(get_req_header(conn, "referer")),
       forwarded_for: RequestMeta.forwarded_for(conn),
@@ -978,9 +978,10 @@ defmodule EirinchanWeb.PostController do
 
   defp error_message(:post_not_found, _config), do: "Post not found"
 
-  defp error_message(:ipaccess, config),
-    do:
-      "Access denied; visit <a href=\"#{IpAccessAuth.auth_path(Map.get(config, :ip_access_auth, %{}))}\">#{IpAccessAuth.auth_path(Map.get(config, :ip_access_auth, %{}))}</a>"
+  defp error_message(:ipaccess, config) do
+    path = IpAccessAuth.auth_path(Map.get(config, :ip_access_auth, %{}))
+    "Access denied; visit <a href=\"#{path}\">#{path}</a>"
+  end
 
   defp error_message(:ipaccess_imagelim, config),
     do:
