@@ -108,6 +108,7 @@ defmodule Eirinchan.UserAgentBansTest do
     refute Bans.active_ban_for_request(board, "198.51.100.1", user_agent: "Synthetic/1")
     assert event.user_agent == "Synthetic/1"
     assert event.auth_password == "synthetic-password"
+    assert [%{auth_password: "synthetic-password"}] = Bans.admin_ban_rows([%{id: ban.id}])
     assert event.country_code == "ca"
     # Posts have second precision, while the grant retains microseconds.
     assert event.auth_age_seconds >= 7199

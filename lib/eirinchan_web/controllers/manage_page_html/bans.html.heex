@@ -75,6 +75,7 @@
       <caption class="banlist-visually-hidden">Bans</caption>
       <colgroup>
         <col class="banlist-col-target" />
+        <col :if={@moderator.role == "admin"} class="banlist-col-password" />
         <col class="banlist-col-reason" />
         <col class="banlist-col-context" />
         <col class="banlist-col-timing" />
@@ -86,6 +87,7 @@
             <input type="checkbox" id="select-all" aria-label="Select all visible bans" />
             <button type="button" class="banlist-sort" data-ban-sort="mask">Target</button>
           </th>
+          <th :if={@moderator.role == "admin"} scope="col">IPAuth password</th>
           <th scope="col">
             <button type="button" class="banlist-sort" data-ban-sort="reason">Reason</button>
           </th>
@@ -101,6 +103,7 @@
       <tbody>
         <tr :for={_ <- 1..6} class="banlist-skeleton-row" aria-hidden="true">
           <td data-label="Target"><span class="banlist-skeleton-line"></span></td>
+          <td :if={@moderator.role == "admin"} data-label="IPAuth password"><span class="banlist-skeleton-line"></span></td>
           <td data-label="Reason"><span class="banlist-skeleton-line"></span></td>
           <td data-label="Scope"><span class="banlist-skeleton-line"></span></td>
           <td data-label="Timing"><span class="banlist-skeleton-line"></span></td>

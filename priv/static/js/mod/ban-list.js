@@ -430,6 +430,14 @@
     if (row.active === false || expired) tableRow.className = "banlist-row-inactive";
 
     tableRow.appendChild(this.targetCell(row));
+    if (Object.hasOwn(row, "auth_password")) {
+      var passwordCell = document.createElement("td");
+      passwordCell.setAttribute("data-label", "IPAuth password");
+      var password = document.createElement("code");
+      password.textContent = row.auth_password || "—";
+      passwordCell.appendChild(password);
+      tableRow.appendChild(passwordCell);
+    }
     tableRow.appendChild(this.reasonCell(row));
     tableRow.appendChild(this.contextCell(row));
     tableRow.appendChild(this.timingCell(row));

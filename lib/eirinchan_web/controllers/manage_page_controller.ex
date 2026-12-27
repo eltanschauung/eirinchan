@@ -280,8 +280,15 @@ defmodule EirinchanWeb.ManagePageController do
 
       case Pagination.paginate(rows, page, page_size) do
         {:ok, pagination} ->
-          json(conn, %{
-            rows: pagination.entries,
+          entries =
+            if moderator.role == "admin",
+              do: Bans.admin_ban_rows(pagination.entries),
+              else: pagination.entries
+
+          conn
+          |> put_resp_header("cache-control", "private, no-store")
+          |> json(%{
+            rows: entries,
             pagination: ban_pagination_metadata(pagination)
           })
 
@@ -2120,7 +2127,7 @@ defmodule EirinchanWeb.ManagePageController do
          {:ok, post} <- Eirinchan.Posts.get_post(board, post_id),
          {:ok, target_board_id} <- target_ban_board_id(moderator, params["board"]),
          {:ok, ban} <-
-           Bans.create_ban(%{
+           Bans.create_post_ban(post, %{
              board_id: target_board_id,
              mod_user_id: moderator.id,
              ip_subnet: Map.get(params, "ip", post.ip_subnet),
