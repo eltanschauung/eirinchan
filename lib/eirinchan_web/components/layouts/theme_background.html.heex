@@ -1,3 +1,11 @@
+<link
+  :for={{url, media} <- background_images(assigns)}
+  rel="preload"
+  as="image"
+  fetchpriority="high"
+  href={url}
+  media={media}
+/>
 <style :if={media = loading_background_media(assigns)} id="loading-background" media={media}>
   /* Let the body background propagate to the canvas as soon as the body exists. */
   :where(html:not(:has(> body)), body) {

@@ -58,12 +58,6 @@
       rel="stylesheet"
       href={versioned_asset(stylesheet, assigns[:asset_version])}
     />
-    <link
-      :for={asset <- assigns[:theme_preload_assets] || []}
-      rel="preload"
-      as="image"
-      href={versioned_asset(asset, assigns[:asset_version])}
-    />
     <script defer src={versioned_javascript("/js/post-quoting.js", assigns[:asset_version])}>
     </script>
     <script defer src={versioned_javascript("/js/live-content.js", assigns[:asset_version])}>

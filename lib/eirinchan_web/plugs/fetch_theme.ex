@@ -52,7 +52,6 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
     |> assign(:theme_label, theme.label)
     |> assign(:theme_stylesheet, theme.stylesheet)
     |> assign(:theme_board_uri, board && board.uri)
-    |> assign(:theme_preload_assets, ThemeRegistry.preload_assets(theme.name, registry.themes))
     |> assign(:theme_options, theme_options)
     |> assign(:auto_theme_light, if(auto_theme?, do: light_theme))
     |> assign(:auto_theme_dark, if(auto_theme?, do: dark_theme))

@@ -22,6 +22,31 @@ defmodule EirinchanWeb.ThemeLayoutTest do
     :ok
   end
 
+  test "backgrounds are requested before CSS with the exact CSS URLs", %{conn: conn} do
+    for path <- ["/search.php?q=", "/auth"] do
+      page = conn |> put_req_cookie("theme", "christmas") |> get(path) |> html_response(200)
+      [head | _] = String.split(page, ~s(rel="stylesheet"), parts: 2)
+      assert head =~ ~s(fetchpriority="high")
+      assert head =~ ~s(href="/stylesheets/assets/background_christmas.jpg")
+      assert head =~ ~s(href="/stylesheets/assets/christmas_alice.png")
+      refute page =~ "background_christmas.jpg?"
+    end
+  end
+
+  test "preloads follow the active media query" do
+    assigns = %{
+      primary_stylesheet: "/stylesheets/christmas.css",
+      auto_theme_light: %{stylesheet: "/stylesheets/aya.css"},
+      auto_theme_dark: %{stylesheet: "/stylesheets/christmas.css"}
+    }
+
+    images = EirinchanWeb.Layouts.background_images(assigns)
+
+    assert {"/stylesheets/assets/background_christmas.jpg", "(prefers-color-scheme: dark)"} in images
+
+    assert {"/stylesheets/assets/backgroundaya.png", "(prefers-color-scheme: light)"} in images
+  end
+
   test "selected theme stylesheet is rendered into the root layout", %{conn: conn} do
     page =
       conn
