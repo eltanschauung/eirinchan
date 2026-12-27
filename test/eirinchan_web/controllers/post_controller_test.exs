@@ -1206,10 +1206,39 @@ defmodule EirinchanWeb.PostControllerTest do
     assert %{"error" => "Image dimensions too large."} = json_response(conn, 422)
   end
 
-  test "posting rejects image bytes that do not match the filename extension", %{
+  test "posting corrects a mislabeled image using its detected format", %{
     conn: conn
   } do
     board = board_fixture(%{config_overrides: %{force_image_op: true}})
+
+    mislabeled_png =
+      upload_fixture("real.png")
+      |> Map.put(:filename, "real.jpg")
+      |> Map.put(:content_type, "image/jpeg")
+
+    conn =
+      conn
+      |> put_req_header("referer", "http://www.example.com/#{board.uri}/index.html")
+      |> post(~p"/#{board.uri}/post", %{
+        "body" => "first post",
+        "file" => mislabeled_png,
+        "json_response" => "1",
+        "post" => "New Topic"
+      })
+
+    assert %{"id" => id} = json_response(conn, 200)
+    assert {:ok, [thread]} = Eirinchan.Posts.get_thread(board, id)
+    assert thread.file_name == "real.png"
+    assert thread.file_type == "image/png"
+    assert String.ends_with?(thread.file_path, ".png")
+    assert thread.thumb_path
+  end
+
+  test "posting rejects a mislabeled image when the actual format is disabled for new threads", %{
+    conn: conn
+  } do
+    board =
+      board_fixture(%{config_overrides: %{force_image_op: true, allowed_ext_files_op: [".png"]}})
 
     disguised_jpeg =
       upload_fixture("real.jpg")
