@@ -221,6 +221,41 @@ defmodule EirinchanWeb.ThreadWatcherControllerTest do
     assert %{watcher_you_count: 0, watcher_unread_count: 1} = ThreadWatcher.watch_metrics(token)
   end
 
+  test "invalid cursors cannot advance a watch or return a server error" do
+    board = board_fixture(%{uri: "badcursor"})
+    thread = thread_fixture(board, %{body: "Watching"})
+    token = browser_token("watch-invalid-input")
+    {:ok, _} = ThreadWatcher.watch_thread(token, board.uri, thread.id)
+    path = "/watcher/#{board.uri}/#{PublicIds.public_id(thread)}"
+
+    for params <- [
+          %{},
+          %{"last_seen_post_id" => %{}},
+          %{"last_seen_post_id" => String.duplicate("9", 100)}
+        ] do
+      {conn, csrf} = json_conn_with_csrf(build_conn(), token)
+      conn = conn |> put_req_header("x-csrf-token", csrf) |> patch(path, params)
+      assert response(conn, 422) == ""
+      assert ["private, no-store"] = get_resp_header(conn, "cache-control")
+    end
+
+    assert [%{last_seen_post_id: nil}] = ThreadWatcher.list_watches(token)
+  end
+
+  test "watch routes never substitute another thread's internal id for a public id" do
+    board = board_fixture(%{uri: "watchpublic"})
+    thread = thread_fixture(board, %{body: "Original"})
+    thread |> Ecto.Changeset.change(public_id: thread.id + 100) |> Eirinchan.Repo.update!()
+    token = browser_token("watch-public-only")
+    {conn, csrf} = json_conn_with_csrf(build_conn(), token)
+
+    conn =
+      conn |> put_req_header("x-csrf-token", csrf) |> post("/watcher/#{board.uri}/#{thread.id}")
+
+    assert response(conn, 404) == ""
+    assert ThreadWatcher.list_watches(token) == []
+  end
+
   defp json_conn_with_csrf(conn, browser_token) do
     csrf_conn =
       conn

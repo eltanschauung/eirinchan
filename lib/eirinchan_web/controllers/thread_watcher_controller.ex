@@ -1,195 +1,108 @@
 defmodule EirinchanWeb.ThreadWatcherController do
   use EirinchanWeb, :controller
 
-  alias Eirinchan.Boards
-  alias Eirinchan.Posts
-  alias Eirinchan.Posts.PublicIds
+  alias Eirinchan.{Boards, Settings, ThreadWatcher}
   alias Eirinchan.Runtime.Config
-  alias Eirinchan.Settings
-  alias Eirinchan.ThreadWatcher
+  alias EirinchanWeb.{Param, ShowYous}
 
-  def create(conn, %{"board" => board_uri, "thread_id" => thread_id}) do
-    with {:ok, board} <- fetch_board(board_uri),
-         {:ok, thread} <- Posts.fetch_thread(board, thread_id),
-         {:ok, _watch} <-
-           ThreadWatcher.watch_thread(
-             conn.assigns.browser_ref,
-             board.uri,
-             thread.id,
-             %{last_seen_post_id: thread.id},
-             max_threads: watcher_max_threads()
-           ) do
-      json(
-        conn,
-        Map.merge(
-          %{
-            ok: true,
-            watched: true,
-            thread_id: PublicIds.public_id(thread),
-            board: board.uri
-          },
-          watcher_metrics(conn.assigns.browser_ref)
-        )
-      )
+  plug :private_watcher
+
+  defp private_watcher(conn, _opts) do
+    conn = put_resp_header(conn, "cache-control", "private, no-store")
+
+    if is_binary(conn.assigns[:browser_ref]) do
+      conn
     else
-      {:error, :not_found} ->
-        send_resp(conn, :not_found, "")
+      conn |> send_resp(:unprocessable_entity, "") |> halt()
+    end
+  end
 
-      {:error, :thread_not_found} ->
-        send_resp(conn, :not_found, "")
+  def create(conn, params), do: change(conn, params, :watch)
+  def delete(conn, params), do: change(conn, params, :unwatch)
+  def update(conn, params), do: change(conn, params, :seen)
 
+  defp change(conn, %{"board" => uri, "thread_id" => raw} = params, action) do
+    with {:ok, id} <- parse_id(raw),
+         board when not is_nil(board) <- Boards.get_board_by_uri(uri),
+         thread <- ThreadWatcher.public_post(board.id, id),
+         {:ok, result} <-
+           apply_change(action, conn.assigns.browser_ref, board, thread, id, params) do
+      success(conn, Map.put(result, :thread_id, id))
+    else
       {:error, :watch_limit} ->
         conn
         |> put_status(:too_many_requests)
         |> json(%{error: "watch_limit", message: "Watcher thread limit reached."})
-    end
-  end
 
-  def delete(conn, %{"board" => board_uri, "thread_id" => thread_id}) do
-    with {:ok, board} <- fetch_board(board_uri),
-         {:ok, _count, public_thread_id} <-
-           unwatch_thread(conn.assigns.browser_ref, board, thread_id) do
-      json(
-        conn,
-        Map.merge(
-          %{
-            ok: true,
-            watched: false,
-            thread_id: public_thread_id,
-            board: board.uri
-          },
-          watcher_metrics(conn.assigns.browser_ref)
-        )
-      )
-    else
-      {:error, :not_found} -> send_resp(conn, :not_found, "")
-      {:error, :thread_not_found} -> send_resp(conn, :not_found, "")
-    end
-  end
-
-  def update(conn, %{
-        "board" => board_uri,
-        "thread_id" => thread_id,
-        "last_seen_post_id" => last_seen_post_id
-      }) do
-    with {:ok, board} <- fetch_board(board_uri),
-         {:ok, thread} <- Posts.fetch_thread(board, thread_id),
-         {parsed_last_seen_post_id, ""} <- Integer.parse(to_string(last_seen_post_id)),
-         true <- parsed_last_seen_post_id >= PublicIds.public_id(thread),
-         {:ok, last_seen_post} <- Posts.get_post(board, parsed_last_seen_post_id),
-         true <- post_belongs_to_thread?(last_seen_post, thread),
-         {:ok, _watch} <-
-           ThreadWatcher.mark_seen(
-             conn.assigns.browser_ref,
-             board.uri,
-             thread.id,
-             last_seen_post.id
-           ) do
-      json(
-        conn,
-        Map.merge(
-          %{
-            ok: true,
-            thread_id: PublicIds.public_id(thread),
-            last_seen_post_id: parsed_last_seen_post_id
-          },
-          watcher_metrics(conn.assigns.browser_ref)
-        )
-      )
-    else
-      {:error, :not_found} -> send_resp(conn, :not_found, "")
-      {:error, :thread_not_found} -> send_resp(conn, :not_found, "")
-      false -> send_resp(conn, :unprocessable_entity, "")
-      :error -> send_resp(conn, :unprocessable_entity, "")
-      _ -> send_resp(conn, :unprocessable_entity, "")
-    end
-  end
-
-  def acknowledge_mentions(conn, %{"board" => board_uri, "post_ids" => post_ids})
-      when is_list(post_ids) do
-    ids =
-      post_ids
-      |> Enum.take(100)
-      |> Enum.flat_map(fn id ->
-        case EirinchanWeb.Param.database_id(id) do
-          {:ok, id} -> [id]
-          :error -> []
-        end
-      end)
-      |> Enum.uniq()
-
-    with {:ok, board} <- fetch_board(board_uri),
-         browser_ref when is_binary(browser_ref) <- conn.assigns[:browser_ref],
-         true <- ids != [],
-         true <- EirinchanWeb.ShowYous.enabled?(conn),
-         {:ok, _count} <- ThreadWatcher.acknowledge_mentions(browser_ref, board.uri, ids) do
-      conn
-      |> put_resp_header("cache-control", "private, no-store")
-      |> json(Map.put(watcher_metrics(browser_ref), :ok, true))
-    else
-      {:error, :not_found} -> send_resp(conn, :not_found, "")
-      _ -> send_resp(conn, :unprocessable_entity, "")
-    end
-  end
-
-  def acknowledge_mentions(conn, _params), do: send_resp(conn, :unprocessable_entity, "")
-
-  def clear(conn, _params) do
-    case conn.assigns[:browser_ref] do
-      browser_ref when is_binary(browser_ref) ->
-        {:ok, _count} = ThreadWatcher.clear_watches(browser_ref)
-
-        json(conn, %{
-          ok: true,
-          watcher_count: 0,
-          watcher_unread_count: 0,
-          watcher_you_count: 0
-        })
+      {:error, :invalid_seen} ->
+        send_resp(conn, :unprocessable_entity, "")
 
       _ ->
-        send_resp(conn, :unprocessable_entity, "")
+        send_resp(conn, :not_found, "")
     end
   end
 
-  defp watcher_metrics(browser_ref) do
-    browser_ref
-    |> ThreadWatcher.watch_metrics()
-    |> Map.take([:watcher_count, :watcher_unread_count, :watcher_you_count])
+  defp apply_change(:watch, ref, board, %{thread_id: nil, id: thread}, _, _) do
+    limit = Config.compose(nil, Settings.current_instance_config(), %{}).watcher_max_threads
+
+    with {:ok, _} <-
+           ThreadWatcher.watch_thread(ref, board.uri, thread, %{last_seen_post_id: thread},
+             max_threads: limit
+           ) do
+      {:ok, %{watched: true, board: board.uri}}
+    end
   end
 
-  defp watcher_max_threads do
-    Settings.current_instance_config()
-    |> then(&Config.compose(nil, &1, %{}))
-    |> Map.fetch!(:watcher_max_threads)
+  # A deleted thread already lost its watch through the foreign key.
+  defp apply_change(:unwatch, _ref, board, nil, _, _),
+    do: {:ok, %{watched: false, board: board.uri}}
+
+  defp apply_change(:unwatch, ref, board, %{thread_id: nil, id: thread}, _, _) do
+    with {:ok, _} <- ThreadWatcher.unwatch_thread(ref, board.uri, thread) do
+      {:ok, %{watched: false, board: board.uri}}
+    end
   end
 
-  defp post_belongs_to_thread?(post, thread) do
-    post.id == thread.id or post.thread_id == thread.id
-  end
-
-  defp fetch_board(uri) do
-    case Boards.get_board_by_uri(uri) do
+  defp apply_change(:seen, ref, board, %{thread_id: nil, id: thread}, id, params) do
+    with {:ok, seen} <- parse_id(params["last_seen_post_id"]),
+         true <- seen >= id,
+         post when not is_nil(post) <- ThreadWatcher.public_post(board.id, seen),
+         true <- post.id == thread or post.thread_id == thread,
+         {:ok, _} <- ThreadWatcher.mark_seen(ref, board.uri, thread, post.id) do
+      {:ok, %{last_seen_post_id: seen}}
+    else
       nil -> {:error, :not_found}
-      board -> {:ok, board}
+      _ -> {:error, :invalid_seen}
     end
   end
 
-  defp unwatch_thread(browser_ref, board, thread_id) do
-    case Posts.fetch_thread(board, thread_id) do
-      {:ok, thread} ->
-        with {:ok, count} <- ThreadWatcher.unwatch_thread(browser_ref, board.uri, thread.id) do
-          {:ok, count, PublicIds.public_id(thread)}
-        end
+  defp apply_change(_, _, _, _, _, _), do: {:error, :not_found}
 
-      {:error, :thread_not_found} ->
-        case Integer.parse(to_string(thread_id)) do
-          {public_thread_id, ""} ->
-            {:ok, count} = ThreadWatcher.unwatch_stale_threads(browser_ref, board.uri)
-            {:ok, count, public_thread_id}
+  def acknowledge_mentions(conn, %{"board" => uri, "post_ids" => posts}) when is_list(posts) do
+    ids = for raw <- Enum.take(posts, 100), {:ok, id} <- [parse_id(raw)], uniq: true, do: id
 
-          _ ->
-            {:error, :thread_not_found}
-        end
+    with board when not is_nil(board) <- Boards.get_board_by_uri(uri),
+         true <- ids != [] and ShowYous.enabled?(conn),
+         {:ok, _} <- ThreadWatcher.acknowledge_mentions(conn.assigns.browser_ref, board.uri, ids) do
+      success(conn, %{})
+    else
+      nil -> send_resp(conn, :not_found, "")
+      _ -> send_resp(conn, :unprocessable_entity, "")
     end
   end
+
+  def acknowledge_mentions(conn, _), do: send_resp(conn, :unprocessable_entity, "")
+
+  def clear(conn, _params) do
+    {:ok, _} = ThreadWatcher.clear_watches(conn.assigns.browser_ref)
+    json(conn, Map.put(ThreadWatcher.empty_snapshot().metrics, :ok, true))
+  end
+
+  defp success(conn, fields) do
+    metrics = ThreadWatcher.watch_metrics(conn.assigns.browser_ref)
+    json(conn, metrics |> Map.merge(fields) |> Map.put(:ok, true))
+  end
+
+  defp parse_id(value) when is_binary(value) and byte_size(value) > 10, do: :error
+  defp parse_id(value), do: Param.database_id(value)
 end

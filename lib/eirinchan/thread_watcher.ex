@@ -1,10 +1,17 @@
 defmodule Eirinchan.ThreadWatcher do
-  import Ecto.Query, warn: false
+  @moduledoc """
+  Browser-scoped thread watches. Storage uses internal IDs so watches follow moves.
+  Snapshots and HTTP clients use board-local public IDs.
+
+  Explicit watches are active immediately. A reply starts a latent watch until
+  someone else replies. Reading advances one cursor per thread, while viewing
+  an individual mention on the index acknowledges only that reply.
+  """
+  import Ecto.Query
 
   alias Eirinchan.BrowserIdentity
   alias Eirinchan.Boards.BoardRecord
-  alias Eirinchan.PostOwnership.Ownership
-  alias Eirinchan.Posts.Cite
+  alias Eirinchan.ThreadWatcher.Queries
   alias Eirinchan.Posts.Post
   alias Eirinchan.Repo
   alias Eirinchan.Runtime.Config
@@ -20,15 +27,20 @@ defmodule Eirinchan.ThreadWatcher do
 
   def empty_snapshot, do: Snapshot.empty()
 
+  # Watcher endpoints use board-local public IDs only. Never fall back to an
+  # internal primary key that could refer to a different thread.
+  def public_post(board_id, public_id) do
+    Repo.one(
+      from p in Post,
+        where: p.board_id == ^board_id and p.public_id == ^public_id,
+        select: %{id: p.id, thread_id: p.thread_id}
+    )
+  end
+
   def list_watches(browser_identity) when is_binary(browser_identity) do
     browser_ref = BrowserIdentity.reference(browser_identity)
 
-    from(watch in Watch,
-      join: thread in Post,
-      on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-      join: board in BoardRecord,
-      on: board.id == thread.board_id,
-      where: watch.browser_ref == ^browser_ref,
+    from([watch: watch, board: board] in Queries.tracked(browser_ref),
       order_by: [asc: board.uri, desc: watch.updated_at],
       select: {watch, board.uri}
     )
@@ -60,12 +72,8 @@ defmodule Eirinchan.ThreadWatcher do
       when is_binary(browser_identity) and is_binary(board_uri) do
     browser_ref = BrowserIdentity.reference(browser_identity)
 
-    from(watch in Watch,
-      join: thread in Post,
-      on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-      join: board in BoardRecord,
-      on: board.id == thread.board_id,
-      where: watch.browser_ref == ^browser_ref and board.uri == ^board_uri,
+    from([watch: watch, board: board] in Queries.tracked(browser_ref),
+      where: board.uri == ^board_uri,
       select: watch.thread_id
     )
     |> Repo.all()
@@ -81,15 +89,14 @@ defmodule Eirinchan.ThreadWatcher do
   end
 
   def watch_count(browser_identity) when is_binary(browser_identity) do
-    browser_identity
-    |> watch_metrics()
-    |> Map.fetch!(:watcher_count)
+    ref = BrowserIdentity.reference(browser_identity)
+    Repo.one(from [watch: w] in Queries.tracked(ref), where: w.activated, select: count())
   end
 
   def watch_metrics(browser_identity) when is_binary(browser_identity) do
     browser_identity
-    |> snapshot()
-    |> Map.fetch!(:metrics)
+    |> BrowserIdentity.reference()
+    |> Snapshot.totals()
   end
 
   def watched?(browser_identity, board_uri, thread_id)
@@ -97,14 +104,8 @@ defmodule Eirinchan.ThreadWatcher do
     browser_ref = BrowserIdentity.reference(browser_identity)
 
     Repo.exists?(
-      from watch in Watch,
-        join: thread in Post,
-        on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-        join: board in BoardRecord,
-        on: board.id == thread.board_id,
-        where:
-          watch.browser_ref == ^browser_ref and board.uri == ^board_uri and
-            watch.thread_id == ^thread_id
+      from [watch: w, board: b] in Queries.tracked(browser_ref),
+        where: b.uri == ^board_uri and w.thread_id == ^thread_id
     )
   end
 
@@ -117,49 +118,66 @@ defmodule Eirinchan.ThreadWatcher do
     last_seen_post_id =
       Map.get(attrs, :last_seen_post_id, Map.get(attrs, "last_seen_post_id"))
 
-    insert_attrs =
-      attrs
-      |> Map.drop([:last_seen_post_id, "last_seen_post_id"])
-      |> Map.put(:browser_ref, browser_ref)
-      |> Map.put(:board_uri, board_uri)
-      |> Map.put(:thread_id, thread_id)
-
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    watch =
+      Watch.changeset(%Watch{}, %{
+        browser_ref: browser_ref,
+        board_uri: board_uri,
+        thread_id: thread_id,
+        activated: Map.get(attrs, :activated, Map.get(attrs, "activated", true)),
+        last_seen_post_id: last_seen_post_id
+      })
 
     with_browser_lock(browser_ref, fn ->
-      unless watch_capacity_available?(browser_ref, thread_id, max_threads) do
-        Repo.rollback(:watch_limit)
-      end
+      unless watch.valid?, do: Repo.rollback(watch)
+      seen = Ecto.Changeset.get_field(watch, :last_seen_post_id)
+      validate_target!(board_uri, thread_id, seen)
+      ensure_capacity!(browser_ref, thread_id, max_threads)
 
-      case %Watch{}
-           |> Watch.changeset(insert_attrs)
-           |> Repo.insert(
-             on_conflict: [set: [board_uri: board_uri, updated_at: now]],
-             conflict_target: [:browser_ref, :thread_id]
+      # Re-watching and automatic watches can only advance the cursor and activation.
+      merge =
+        from w in Watch,
+          update: [
+            set: [
+              board_uri: ^board_uri,
+              activated: fragment("? OR EXCLUDED.activated", w.activated),
+              last_seen_post_id:
+                fragment("GREATEST(?, EXCLUDED.last_seen_post_id)", w.last_seen_post_id),
+              updated_at: fragment("EXCLUDED.updated_at")
+            ]
+          ]
+
+      case Repo.insert(watch,
+             on_conflict: merge,
+             conflict_target: [:browser_ref, :thread_id],
+             returning: true
            ) do
-        {:ok, proposed_watch} ->
-          if proposed_watch.activated do
-            from(watch in Watch,
-              where: watch.browser_ref == ^browser_ref and watch.thread_id == ^thread_id
-            )
-            |> Repo.update_all(set: [activated: true, updated_at: now])
-          end
-
-          case last_seen_post_id do
-            value when is_integer(value) ->
-              case do_mark_seen(browser_ref, board_uri, thread_id, value, now) do
-                %Watch{} = watch -> watch
-                nil -> Repo.rollback(:invalid_last_seen_post)
-              end
-
-            _ ->
-              Repo.get_by!(Watch, browser_ref: browser_ref, thread_id: thread_id)
-          end
+        {:ok, stored} ->
+          if seen, do: discard_seen_mentions(stored)
+          stored
 
         {:error, changeset} ->
           Repo.rollback(changeset)
       end
     end)
+  end
+
+  defp validate_target!(board_uri, thread_id, seen) do
+    query =
+      from t in Post,
+        join: b in BoardRecord,
+        on: b.id == t.board_id,
+        where: b.uri == ^board_uri and t.id == ^thread_id and is_nil(t.thread_id)
+
+    query =
+      if seen && seen != thread_id do
+        from [t] in query,
+          join: p in Post,
+          on: p.board_id == t.board_id and p.thread_id == t.id and p.id == ^seen
+      else
+        query
+      end
+
+    unless Repo.exists?(query), do: Repo.rollback(:invalid_last_seen_post)
   end
 
   defp with_browser_lock(browser_ref, callback) do
@@ -174,15 +192,15 @@ defmodule Eirinchan.ThreadWatcher do
     :ok
   end
 
-  defp watch_capacity_available?(browser_ref, thread_id, max_threads) do
-    Repo.exists?(
-      from watch in Watch,
-        where: watch.browser_ref == ^browser_ref and watch.thread_id == ^thread_id
-    ) or
-      Repo.aggregate(
-        from(watch in Watch, where: watch.browser_ref == ^browser_ref),
-        :count
-      ) < max_threads
+  defp ensure_capacity!(ref, thread_id, max_threads) do
+    {total, existing} =
+      Repo.one(
+        from w in Watch,
+          where: w.browser_ref == ^ref,
+          select: {count(), filter(count(), w.thread_id == ^thread_id)}
+      )
+
+    if total >= max_threads and existing == 0, do: Repo.rollback(:watch_limit)
   end
 
   def activate_for_reply(thread_id, excluded_browser_identity \\ nil)
@@ -211,24 +229,12 @@ defmodule Eirinchan.ThreadWatcher do
       when is_binary(browser_identity) and is_binary(board_uri) and is_integer(thread_id) do
     browser_ref = BrowserIdentity.reference(browser_identity)
 
-    valid_thread_ids =
-      from(thread in Post,
-        join: board in BoardRecord,
-        on: board.id == thread.board_id,
-        where: thread.id == ^thread_id and is_nil(thread.thread_id) and board.uri == ^board_uri,
-        select: thread.id
-      )
-
     with_browser_lock(browser_ref, fn ->
-      {count, _} =
-        from(watch in Watch,
-          where:
-            watch.browser_ref == ^browser_ref and
-              watch.thread_id in subquery(valid_thread_ids)
-        )
-        |> Repo.delete_all()
-
-      count
+      from([watch: w, board: b] in Queries.tracked(browser_ref),
+        where: w.thread_id == ^thread_id and b.uri == ^board_uri
+      )
+      |> Repo.delete_all()
+      |> elem(0)
     end)
   end
 
@@ -252,12 +258,8 @@ defmodule Eirinchan.ThreadWatcher do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     query =
-      from(watch in Watch,
-        join: thread in Post,
-        on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-        join: board in BoardRecord,
-        on: board.id == thread.board_id,
-        where: watch.browser_ref == ^browser_ref and watch.board_uri != board.uri,
+      from([watch: watch, board: board] in Queries.tracked(browser_ref),
+        where: watch.board_uri != board.uri,
         update: [set: [board_uri: board.uri, updated_at: ^now]]
       )
 
@@ -281,40 +283,22 @@ defmodule Eirinchan.ThreadWatcher do
 
   def purge_missing_watches(browser_identity, board_uri \\ nil)
       when is_binary(browser_identity) and (is_binary(board_uri) or is_nil(board_uri)) do
-    browser_ref = BrowserIdentity.reference(browser_identity)
-    thread_ids = from(post in Post, where: is_nil(post.thread_id), select: post.id)
-
-    query =
-      from watch in Watch,
-        where: watch.browser_ref == ^browser_ref and watch.thread_id not in subquery(thread_ids)
-
-    query =
-      if is_binary(board_uri),
-        do: from(watch in query, where: watch.board_uri == ^board_uri),
-        else: query
-
-    case with_browser_lock(browser_ref, fn -> Repo.delete_all(query) end) do
-      {:ok, result} -> result
-      {:error, reason} -> {:error, reason}
+    case delete_missing(browser_identity, board_uri) do
+      {:ok, count} -> {count, nil}
+      error -> error
     end
   end
 
   def unwatch_stale_threads(browser_identity, board_uri)
-      when is_binary(browser_identity) and is_binary(board_uri) do
-    browser_ref = BrowserIdentity.reference(browser_identity)
-    thread_ids = from(post in Post, where: is_nil(post.thread_id), select: post.id)
+      when is_binary(browser_identity) and is_binary(board_uri),
+      do: delete_missing(browser_identity, board_uri)
 
-    with_browser_lock(browser_ref, fn ->
-      {count, _} =
-        from(watch in Watch,
-          where:
-            watch.browser_ref == ^browser_ref and watch.board_uri == ^board_uri and
-              watch.thread_id not in subquery(thread_ids)
-        )
-        |> Repo.delete_all()
-
-      count
-    end)
+  defp delete_missing(identity, board_uri) do
+    ref = BrowserIdentity.reference(identity)
+    threads = from t in Post, where: is_nil(t.thread_id), select: t.id
+    query = from w in Watch, where: w.browser_ref == ^ref and w.thread_id not in subquery(threads)
+    query = if board_uri, do: where(query, [w], w.board_uri == ^board_uri), else: query
+    with_browser_lock(ref, fn -> Repo.delete_all(query) |> elem(0) end)
   end
 
   def acknowledge_mentions(browser_identity, board_uri, public_ids)
@@ -323,20 +307,10 @@ defmodule Eirinchan.ThreadWatcher do
 
     with_browser_lock(browser_ref, fn ->
       eligible_mentions =
-        from(post in Post,
-          join: board in BoardRecord,
-          on: board.id == post.board_id and board.uri == ^board_uri,
-          join: watch in Watch,
-          on: watch.thread_id == post.thread_id and watch.browser_ref == ^browser_ref,
-          join: cite in Cite,
-          on: cite.post_id == post.id,
-          join: ownership in Ownership,
-          on: ownership.post_id == cite.target_post_id and ownership.browser_ref == ^browser_ref,
-          where: post.public_id in ^public_ids and watch.activated,
-          where: post.id > fragment("COALESCE(?, ?)", watch.last_seen_post_id, watch.thread_id),
-          distinct: true,
-          select: %{watch_id: watch.id, post_id: post.id}
-        )
+        from [watch: w, board: b, reply: p] in Queries.unread(browser_ref),
+          where: b.uri == ^board_uri and p.public_id in ^public_ids,
+          where: exists(subquery(Queries.mention(browser_ref))),
+          select: %{watch_id: w.id, post_id: p.id}
 
       {count, _} = Repo.insert_all(SeenMention, eligible_mentions, on_conflict: :nothing)
       count
@@ -356,40 +330,33 @@ defmodule Eirinchan.ThreadWatcher do
 
   defp do_mark_seen(browser_ref, board_uri, thread_id, last_seen_post_id, now) do
     valid_watch_query =
-      from(watch in Watch,
-        join: thread in Post,
-        on: thread.id == watch.thread_id and is_nil(thread.thread_id),
-        join: board in BoardRecord,
-        on: board.id == thread.board_id,
+      from([watch: watch, thread: thread, board: board] in Queries.tracked(browser_ref),
         join: seen_post in Post,
         on:
           seen_post.board_id == thread.board_id and seen_post.id == ^last_seen_post_id and
             (seen_post.id == thread.id or seen_post.thread_id == thread.id),
-        where:
-          watch.browser_ref == ^browser_ref and watch.thread_id == ^thread_id and
-            board.uri == ^board_uri
+        where: watch.thread_id == ^thread_id and board.uri == ^board_uri
       )
 
-    {count, _} =
-      from([watch, _thread, _board, _seen_post] in valid_watch_query,
-        where: fragment("COALESCE(?, 0) < ?", watch.last_seen_post_id, ^last_seen_post_id),
-        update: [set: [last_seen_post_id: ^last_seen_post_id, updated_at: ^now]]
-      )
-      |> Repo.update_all([])
+    advancing =
+      from [w] in valid_watch_query,
+        where: is_nil(w.last_seen_post_id) or w.last_seen_post_id < ^last_seen_post_id,
+        select: w
 
-    case count do
-      0 ->
-        Repo.one(from(watch in valid_watch_query, select: watch))
+    case Repo.update_all(advancing, set: [last_seen_post_id: last_seen_post_id, updated_at: now]) do
+      {0, _} ->
+        Repo.one(valid_watch_query)
 
-      _ ->
-        watch = Repo.get_by!(Watch, browser_ref: browser_ref, thread_id: thread_id)
-
-        Repo.delete_all(
-          from mention in SeenMention,
-            where: mention.watch_id == ^watch.id and mention.post_id <= ^last_seen_post_id
-        )
-
+      {1, [watch]} ->
+        discard_seen_mentions(watch)
         watch
     end
+  end
+
+  defp discard_seen_mentions(watch) do
+    Repo.delete_all(
+      from m in SeenMention,
+        where: m.watch_id == ^watch.id and m.post_id <= ^watch.last_seen_post_id
+    )
   end
 end
