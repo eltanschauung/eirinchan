@@ -1,11 +1,9 @@
 defmodule EirinchanWeb.BoardController do
   use EirinchanWeb, :controller
 
-  alias Eirinchan.Boards
   alias Eirinchan.Build
   alias Eirinchan.Posts
   alias EirinchanWeb.Announcements
-  alias EirinchanWeb.BoardChrome
   alias EirinchanWeb.ErrorPages
   alias EirinchanWeb.PublicControllerHelpers
   alias EirinchanWeb.ShowYous
@@ -79,7 +77,6 @@ defmodule EirinchanWeb.BoardController do
     started_at = System.monotonic_time(:microsecond)
     board = conn.assigns.current_board
     config = conn.assigns.current_board_config
-    boards = Boards.list_boards()
     params = Keyword.get(opts, :params, %{})
     catalog_sort_by = normalize_catalog_sort(Map.get(params, "sort_by"))
     catalog_search_term = normalize_catalog_search(Map.get(params, "search"))
@@ -104,7 +101,6 @@ defmodule EirinchanWeb.BoardController do
             )
           )
 
-        chrome = BoardChrome.for_board(board)
         watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn)
 
         thread_watch_state =
@@ -137,24 +133,15 @@ defmodule EirinchanWeb.BoardController do
             current_moderator: conn.assigns[:current_moderator],
             secure_manage_token: conn.assigns[:secure_manage_token],
             config: config,
-            news_blotter_html: Announcements.news_blotter_html(config),
             global_message_html:
               Announcements.global_message_html(config, surround_hr: true, board: board),
-            boards: boards,
-            board_chrome: chrome,
-            global_boardlist_groups:
-              BoardChrome.boardlist_groups(
-                boards,
-                chrome.boardlist_groups,
-                mobile_client?: conn.assigns[:mobile_client?] || false
-              ),
             body_class:
               PublicControllerHelpers.moderator_body_class(conn, "active-catalog",
                 extra_classes: ["theme-catalog"]
               ),
             page_title: "#{board.uri} - Catalog"
           ] ++
-            PublicControllerHelpers.public_shell_assigns(conn, :catalog,
+            PublicControllerHelpers.board_shell_assigns(conn, board, :catalog, fragment? or fragment_md5?,
               javascript_config: config,
               watcher_snapshot: watcher_snapshot,
               head_meta_opts: [board_name: board.uri]
@@ -244,12 +231,10 @@ defmodule EirinchanWeb.BoardController do
     started_at = System.monotonic_time(:microsecond)
     board = conn.assigns.current_board
     config = conn.assigns.current_board_config
-    boards = Boards.list_boards()
     _ = Build.ensure_indexes(board, config: config)
 
     case Posts.list_threads_page(board, page, config: config) do
       {:ok, page_data} ->
-        chrome = BoardChrome.for_board(board)
         backlinks_map = page_backlinks_map(page_data)
         watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn)
 
@@ -283,20 +268,11 @@ defmodule EirinchanWeb.BoardController do
             secure_manage_token: conn.assigns[:secure_manage_token],
             mobile_client?: conn.assigns[:mobile_client?] || false,
             config: config,
-            news_blotter_html: Announcements.news_blotter_html(config),
             global_message_html:
               Announcements.global_message_html(config, surround_hr: true, board: board),
-            boards: boards,
-            board_chrome: chrome,
-            global_boardlist_groups:
-              BoardChrome.boardlist_groups(
-                boards,
-                chrome.boardlist_groups,
-                mobile_client?: conn.assigns[:mobile_client?] || false
-              ),
             body_class: PublicControllerHelpers.moderator_body_class(conn, "active-index")
           ] ++
-            PublicControllerHelpers.public_shell_assigns(conn, :index,
+            PublicControllerHelpers.board_shell_assigns(conn, board, :index, fragment? or fragment_md5?,
               javascript_config: config,
               watcher_snapshot: watcher_snapshot,
               head_meta_opts: [board_name: board.uri]

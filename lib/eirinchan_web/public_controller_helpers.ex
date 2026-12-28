@@ -170,6 +170,26 @@ defmodule EirinchanWeb.PublicControllerHelpers do
     :ok
   end
 
+  def board_shell_assigns(_conn, _board, _page, true, _opts), do: []
+
+  def board_shell_assigns(conn, board, page, false, opts) do
+    boards = Eirinchan.Boards.list_boards()
+    chrome = EirinchanWeb.BoardChrome.for_board(board)
+
+    groups =
+      EirinchanWeb.BoardChrome.boardlist_groups(boards, chrome.boardlist_groups,
+        mobile_client?: conn.assigns[:mobile_client?] || false
+      )
+
+    news =
+      if page in [:index, :catalog],
+        do: [news_blotter_html: EirinchanWeb.Announcements.news_blotter_html(opts[:javascript_config])],
+        else: []
+
+    [boards: boards, board_chrome: chrome, global_boardlist_groups: groups] ++
+      news ++ public_shell_assigns(conn, page, opts)
+  end
+
   def public_shell_assigns(conn, active_page, opts \\ []) do
     watcher_snapshot =
       case Keyword.fetch(opts, :watcher_snapshot) do
