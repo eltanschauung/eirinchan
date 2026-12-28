@@ -14,6 +14,7 @@ defmodule Eirinchan.Posts.Moderation do
   alias Eirinchan.Posts.Post
   alias Eirinchan.Posts.PostFile
   alias Eirinchan.Repo
+  alias Eirinchan.Reports
   alias Eirinchan.Runtime.Config
   alias Eirinchan.Uploads
 
@@ -164,7 +165,9 @@ defmodule Eirinchan.Posts.Moderation do
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo) do
       case repo.transaction(fn ->
              jobs = MediaCleanup.schedule([post.id], repo)
-             {mark_post_files_deleted!(post, repo), jobs}
+             updated = mark_post_files_deleted!(post, repo)
+             if jobs != [] and opts[:public?] != true, do: Reports.dismiss_moderated_post(post, repo)
+             {updated, jobs}
            end) do
         {:ok, {updated_post, jobs}} ->
           MediaCleanup.remove(jobs, repo)
@@ -267,6 +270,7 @@ defmodule Eirinchan.Posts.Moderation do
 
         jobs = if files == [], do: [], else: MediaCleanup.schedule([post.id], repo)
         updated = if files == [], do: post, else: mark_post_files_deleted!(post, repo)
+        Reports.dismiss_moderated_post(post, repo)
         %{ban: ban, event: event, post: updated, cleanup: jobs}
       end)
 
@@ -447,6 +451,8 @@ defmodule Eirinchan.Posts.Moderation do
                    end
                  end)
 
+                 Reports.dismiss_moderated_post(thread, repo)
+                 Reports.transfer_reply_reports(thread, target_board, repo)
                  Enum.find(updated_posts, &is_nil(&1.thread_id))
                end) do
             {:ok, moved_thread} ->
@@ -531,6 +537,7 @@ defmodule Eirinchan.Posts.Moderation do
                         reply |> Post.create_changeset(attrs) |> repo.update(),
                       :ok <- move_extra_files(reply, source_board, target_board, repo),
                       :ok <- Posts.replace_citations(target_board, updated_reply, repo) do
+                   Reports.dismiss_moderated_post(reply, repo)
                    updated_reply
                  else
                    {:error, reason} -> repo.rollback(reason)
@@ -650,6 +657,7 @@ defmodule Eirinchan.Posts.Moderation do
         |> repo.update()
         |> unwrap_moderation_result!(repo)
 
+      Reports.dismiss_moderated_post(post, repo)
       parent = if schema == Post, do: updated, else: post
       {repo.preload(parent, :extra_files, force: true), jobs}
     end)
@@ -664,6 +672,7 @@ defmodule Eirinchan.Posts.Moderation do
         try do
           repo.transaction(fn ->
             updated = publish_spoiler_targets(board, post, files, prepared, selection, repo)
+            if prepared != [], do: Reports.dismiss_moderated_post(post, repo)
             paths = for {_, _, old, new} <- prepared, old != new, do: old
             {updated, MediaCleanup.schedule_paths(paths, repo)}
           end)

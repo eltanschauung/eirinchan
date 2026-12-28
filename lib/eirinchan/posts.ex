@@ -102,9 +102,14 @@ defmodule Eirinchan.Posts do
 
     with {:ok, [thread | _]} <- PostsThreadLookup.get_thread(board, thread_id, repo: repo),
          {:ok, updated_thread} <-
-           thread
-           |> Post.thread_state_changeset(attrs)
-           |> repo.update() do
+           repo.transact(fn ->
+             changeset = Post.thread_state_changeset(thread, attrs)
+
+             with {:ok, updated} <- repo.update(changeset) do
+               if changeset.changes != %{}, do: Eirinchan.Reports.dismiss_moderated_post(thread, repo)
+               {:ok, updated}
+             end
+           end) do
       _ = Build.rebuild_thread_state(board, updated_thread.id, config: config, repo: repo)
       {:ok, updated_thread}
     else
@@ -536,7 +541,8 @@ defmodule Eirinchan.Posts do
                     post
                     |> Post.create_changeset(attrs)
                     |> repo.update(),
-                  :ok <- replace_citations(board, updated_post, repo) do
+                  :ok <- replace_citations(board, updated_post, repo),
+                  {:ok, _} <- Eirinchan.Reports.dismiss_moderated_post(post, repo) do
                repo.preload(updated_post, :extra_files)
              else
                {:error, reason} -> repo.rollback(reason)
@@ -600,7 +606,7 @@ defmodule Eirinchan.Posts do
 
     with {:ok, post} <- get_post(board, post_id, repo: repo),
          :ok <- validate_delete_password(post, password) do
-      PostsModeration.delete_post_files(board, post_id, opts)
+      PostsModeration.delete_post_files(board, post_id, Keyword.put(opts, :public?, true))
     end
   end
 

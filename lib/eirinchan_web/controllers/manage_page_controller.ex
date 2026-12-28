@@ -3437,7 +3437,7 @@ defmodule EirinchanWeb.ManagePageController do
   defp maybe_moderator_delete_post(board, post, params, host) do
     if Map.get(params, "delete_post") in ["1", "true", "on"] or
          Map.get(params, "delete") in ["1", "true", "on"] do
-      Eirinchan.Posts.moderate_delete_post(board, post.id,
+      Eirinchan.Posts.moderate_delete_post(board, PostView.public_post_id(post),
         config: effective_board_config(board, host)
       )
     else
@@ -3540,7 +3540,7 @@ defmodule EirinchanWeb.ManagePageController do
 
         case Eirinchan.Posts.update_post(
                board,
-               post.id,
+               PostView.public_post_id(post),
                %{"body" => updated_body},
                config: effective_board_config(board, host)
              ) do

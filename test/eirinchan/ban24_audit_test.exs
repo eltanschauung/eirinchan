@@ -47,6 +47,9 @@ defmodule Eirinchan.Ban24AuditTest do
         })
 
       set_ip(post, "203.0.113.29")
+      {:ok, _} =
+        Eirinchan.Reports.create_report(board, %{post_id: post.public_id, reason: "Spam"})
+
       Process.put(:ban24_failure, unquote(stage))
 
       try do
@@ -61,6 +64,7 @@ defmodule Eirinchan.Ban24AuditTest do
         Process.delete(:ban24_failure)
       end
 
+      assert Eirinchan.Reports.list_reports(board, count: true) == 1
       assert Bans.list_bans() == []
       assert Repo.aggregate(PostEvent, :count) == 0
       assert {:ok, unchanged} = Posts.get_post(board, post.public_id)

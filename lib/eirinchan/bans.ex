@@ -35,10 +35,17 @@ defmodule Eirinchan.Bans do
           select: c.auth_password
       )
 
-    %Ban{}
-    |> Ban.changeset(normalize_attrs(attrs))
-    |> Ecto.Changeset.put_change(:auth_password, password)
-    |> Repo.insert(log: false)
+    changeset =
+      %Ban{}
+      |> Ban.changeset(normalize_attrs(attrs))
+      |> Ecto.Changeset.put_change(:auth_password, password)
+
+    Repo.transact(fn ->
+      with {:ok, ban} <- Repo.insert(changeset, log: false),
+           {:ok, _} <- Eirinchan.Reports.dismiss_moderated_post(post, Repo) do
+        {:ok, ban}
+      end
+    end)
   end
 
   def admin_ban_rows(rows) do
