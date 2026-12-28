@@ -101,3 +101,63 @@ test("feedback does not send unused attachments", async t => {
   assert.equal(requests.length, 0);
   assert.deepEqual(alerts, ["Feedback does not accept attachments."]);
 });
+
+for (const stage of ["check", "post"]) {
+  test("CSRF refresh during " + stage + " holds the form lock and retries only the original submission", async t => {
+    const {form, requests, alerts} = await setup(t);
+    const w = form[0].ownerDocument.defaultView;
+    const refresh = w.jQuery.Deferred();
+    w.jQuery.ajax = opts => {
+      requests.push(opts);
+      if (opts.url === "/csrf-token") return refresh.promise();
+    };
+
+    form.trigger("submit");
+    if (stage === "post") requests[0].success({allowed:true});
+    const rejected = requests.at(-1);
+    const stale = {status:403, responseJSON:{csrf:true, error:"Expired token"}};
+    rejected.error(stale);
+    rejected.complete?.();
+    assert.equal(requests.at(-1).url, "/csrf-token");
+    const count = requests.length;
+    form.find("textarea").val("Next draft");
+    form.data("file-selector-files", [new w.File(["new"], "later.jpg")]);
+    form.trigger("submit");
+    assert.equal(requests.length, count);
+    const retried = new Promise(resolve => {
+      const ajax = w.jQuery.ajax;
+      w.jQuery.ajax = opts => { ajax(opts); resolve(opts); };
+    });
+    refresh.resolve({csrf_token:"fresh"});
+    const check = await retried;
+    assert.equal(check.url, "/api/post/check");
+    assert.equal(check.headers["X-CSRF-Token"], "fresh");
+    check.success({allowed:true});
+    const retry = requests.at(-1);
+    assert.equal(retry.data.get("_csrf_token"), "fresh");
+    assert.equal(retry.data.get("body"), "Draft");
+    assert.equal(retry.data.get("files[]").name, "cover.png");
+    retry.error(stale);
+    assert.equal(requests.at(-1), retry);
+    assert.deepEqual(alerts, ["Expired token"]);
+    assert.equal(form.find("textarea").val(), "Next draft");
+    assert.equal(form.find(":submit").prop("disabled"), false);
+    assert.equal(form.data("ajax-posting"), undefined);
+  });
+}
+
+test("successful inline replies preserve edits made while posting and ignore script elements", async t => {
+  const {form, requests} = await setup(t, []);
+  const w = form[0].ownerDocument.defaultView;
+  w.requestAnimationFrame = () => {};
+  form.append('<input name="thread" value="42">');
+  form.after('<div id="thread-refresh-target"></div>');
+  form.trigger("submit");
+  form.find("textarea").val("Next draft");
+  requests[0].success({id:43, redirect:"/test/res/42.html#43",
+    html:'<div class="post reply" id="reply_43"><script>window.unexpected = true;</script></div>'});
+  assert.equal(w.document.querySelectorAll("#reply_43").length, 1);
+  assert.equal(w.document.querySelectorAll("#reply_43 script").length, 0);
+  assert.equal(form.find("textarea").val(), "Next draft");
+  assert.equal(form.data("ajax-posting"), undefined);
+});

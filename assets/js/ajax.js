@@ -1,5 +1,4 @@
 $(window).ready(function () {
-  var fallbackSubmit = false;
   var csrfRefreshRequest = null;
 
   function currentCsrfToken() {
@@ -131,46 +130,18 @@ $(window).ready(function () {
   }
 
   function parsedErrorMessage(xhr) {
-    if (!xhr) {
-      return null;
-    }
-
-    if (xhr.responseJSON) {
-      if (xhr.responseJSON.error) {
-        return alertText(xhr.responseJSON);
-      }
-
-      if (
-        xhr.responseJSON.errors &&
-        typeof xhr.responseJSON.errors.detail === "string" &&
-        xhr.responseJSON.errors.detail.length
-      ) {
-        return xhr.responseJSON.errors.detail;
-      }
-    }
-
-    if (typeof xhr.responseText === "string" && xhr.responseText.length) {
+    if (!xhr) return null;
+    var result = xhr.responseJSON;
+    if (!result && xhr.responseText) {
       try {
-        var parsed = JSON.parse(xhr.responseText);
-
-        if (parsed && parsed.error) {
-          return alertText(parsed);
-        }
-
-        if (
-          parsed &&
-          parsed.errors &&
-          typeof parsed.errors.detail === "string" &&
-          parsed.errors.detail.length
-        ) {
-          return parsed.errors.detail;
-        }
+        result = JSON.parse(xhr.responseText);
       } catch (_error) {
         return null;
       }
     }
-
-    return null;
+    if (result && result.error) return alertText(result);
+    var detail = result && result.errors && result.errors.detail;
+    return typeof detail === "string" && detail.length ? detail : null;
   }
 
   function isCsrfFailure(xhr, parsedMessage) {
@@ -207,14 +178,14 @@ $(window).ready(function () {
 
   $(document).off("submit.ajax_post", "form[data-post-form]");
   $(document).on("submit.ajax_post", "form[data-post-form]", function () {
-    if (fallbackSubmit) {
+    if ($(this).data("ajax-native-submit")) {
       return true;
     }
 
     var form = this;
     var $form = $(form);
     var $submitInputs = $form.find('input[type="submit"]');
-    var submitLabel = $(this).find('input[type="submit"]').val();
+    var submitLabel = $submitInputs.val();
     var isReply = $form.find('input[name="thread_id"], input[name="thread"]').length > 0;
 
     if (window.FormData === undefined) {
@@ -232,7 +203,7 @@ $(window).ready(function () {
     }
 
     function fallbackToBrowserSubmit() {
-      fallbackSubmit = true;
+      $form.data("ajax-native-submit", true);
 
       $(form)
         .find('input[type="submit"]')
@@ -243,7 +214,11 @@ $(window).ready(function () {
           $(this).after(hidden).replaceWith($("<input type=\"button\">").val(submitLabel));
         });
 
-      $(form).submit();
+      try {
+        $form.submit();
+      } finally {
+        $form.removeData("ajax-native-submit");
+      }
     }
 
     function dispatchAfterPost(postPayload) {
@@ -294,16 +269,24 @@ $(window).ready(function () {
       }
     }
 
-    function clearPostFields() {
+    function clearPostFields(payload, files) {
+      // A user may start editing the next draft while this request is in flight.
+      var selected = $form.data("file-selector-files");
       $(form)
         .find(
           'input[name="subject"], input[name="file_url"], input[name="embed"], textarea[name="body"], input[type="file"]'
         )
+        .filter(function () {
+          if (this.type !== "file") return this.value === (payload.get(this.name) || "");
+          var current = Array.isArray(selected) ? selected : Array.from(this.files || []);
+          return current.every(function (file) { return files.indexOf(file) !== -1; });
+        })
         .val("")
         .change();
     }
 
     function updateProgress(event) {
+      if (!event.total) return;
       var progress =
         event.position === undefined
           ? Math.round((event.loaded * 100) / event.total)
@@ -313,8 +296,6 @@ $(window).ready(function () {
         .find('input[type="submit"]')
         .val(_("Posting... (#%)").replace("#", progress));
     }
-
-    $form.data("ajax-posting", true);
 
     function syncEnhancedUploadPayload(payload) {
       var selectedFiles = $form.data("file-selector-files");
@@ -336,7 +317,7 @@ $(window).ready(function () {
       });
     }
 
-    function submitAjax(firstAttempt) {
+    function start() {
       if (
         window.EirinchanUserFlagPreference &&
         typeof window.EirinchanUserFlagPreference.finalize === "function"
@@ -346,7 +327,6 @@ $(window).ready(function () {
 
       var payload = new FormData(form);
       syncEnhancedUploadPayload(payload);
-      payload.set("_csrf_token", currentCsrfToken());
       payload.set("post", submitLabel);
 
       var files = [];
@@ -363,8 +343,16 @@ $(window).ready(function () {
         alert(problem);
         return;
       }
+      submit(payload, files, true);
+    }
+
+    // A token refresh retries this submission once. Never read a new draft
+    // or a new set of attachments from the form while a request is pending.
+    function submit(payload, files, firstAttempt) {
+      var token = currentCsrfToken();
+      payload.set("_csrf_token", token);
       if (!files.length) {
-        sendPost(payload, firstAttempt, false);
+        sendPost(payload, files, firstAttempt);
         return;
       }
 
@@ -374,7 +362,7 @@ $(window).ready(function () {
         type: "POST",
         dataType: "json",
         timeout: 15000,
-        headers: {"X-CSRF-Token": currentCsrfToken(), Accept: "application/json"},
+        headers: {"X-CSRF-Token": token, Accept: "application/json"},
         data: {
           board: payload.get("board"),
           user_flag: payload.get("user_flag") || "",
@@ -386,260 +374,233 @@ $(window).ready(function () {
         },
         success: function (result) {
           if (result && result.allowed === true) {
-            sendPost(payload, firstAttempt, true);
+            sendPost(payload, files, firstAttempt);
           } else {
             alert(_("Could not verify upload eligibility. No files were sent."));
             resetFormState();
           }
         },
         error: function (xhr) {
-          var message = parsedErrorMessage(xhr);
-          if (firstAttempt && isCsrfFailure(xhr, message)) {
-            refreshCsrfToken().done(function () { submitAjax(false); }).fail(function () {
-              alert(_("Your tab is out of date. No files were sent."));
-              resetFormState();
-            });
-            return;
-          }
-          alert(message || _("Could not verify upload eligibility. No files were sent."));
-          resetFormState();
+          failed(xhr, payload, files, firstAttempt, true);
         }
       });
     }
 
-    function sendPost(payload, firstAttempt, uploading) {
-      $(document).trigger("ajax_before_post", [payload, form]);
+    function failed(xhr, payload, files, firstAttempt, checking) {
+      var message = parsedErrorMessage(xhr);
+      var csrfFailure = isCsrfFailure(xhr, message);
+      if (!checking && !files.length && xhr && xhr.responseJSON && xhr.responseJSON.banned) {
+        fallbackToBrowserSubmit();
+        return;
+      }
 
-      $.ajax(
-        {
-          url: ajaxPostUrl(form),
-          type: "POST",
-          dataType: "json",
-          cache: false,
-          contentType: false,
-          processData: false,
-          headers: {
-            "Accept": "application/json",
-            "X-CSRF-Token": currentCsrfToken(),
-            "X-Requested-With": "XMLHttpRequest"
-          },
-          xhr: function () {
-            var xhr = $.ajaxSettings.xhr();
+      if (firstAttempt && csrfFailure) {
+        refreshCsrfToken().done(function () {
+          submit(payload, files, false);
+        }).fail(function () {
+          alert(checking ? _("Your tab is out of date. No files were sent.") :
+            _("Your tab is out of date. Refresh the page and try again."));
+          resetFormState();
+        });
+        return;
+      }
 
-            if (xhr.upload) {
-              xhr.upload.addEventListener("progress", updateProgress, false);
-            }
-
-            return xhr;
-          },
-          success: function (response) {
-            if (response.error) {
-              if (response.banned && !uploading) {
-                fallbackToBrowserSubmit();
-              } else {
-                alert(alertText(response));
-                resetFormState();
-              }
-
-              return;
-            }
-
-            if (response.feedback_submitted === true && response.status === "ok") {
-              $(form).find('textarea[name="body"]').each(function () {
-                this.value = "";
-                this.dispatchEvent(new Event("input", {bubbles: true}));
-                this.dispatchEvent(new Event("change", {bubbles: true}));
-              });
-              resetFormState();
-              alert("Feedback submitted!");
-              return;
-            }
-
-            if (!(response.redirect && response.id)) {
-              alert(_("An unknown error occured when posting!"));
-              resetFormState();
-              return;
-            }
-
-            if (!isReply) {
-              dispatchAfterPost(response);
-              document.location = response.redirect;
-              return;
-            }
-
-            $submitInputs.val(_("Posted..."));
-
-            var $reply = (function appendReply(replyPayload) {
-              if (!replyPayload || !replyPayload.html) {
-                return $("div.post#reply_" + replyPayload.id).first();
-              }
-
-              var existingReply = $("div.post#reply_" + replyPayload.id).first();
-              if (existingReply.length) {
-                return existingReply;
-              }
-
-              var replyNode = $($.parseHTML(replyPayload.html, document, true));
-              var $threadRefreshTarget = $("#thread-refresh-target");
-
-              if ($threadRefreshTarget.length) {
-                $threadRefreshTarget.append(replyNode);
-              } else {
-                var $thread = $("div.thread").first();
-                if ($thread.length) {
-                  $thread.append(replyNode);
-                }
-              }
-
-              return $("div.post#reply_" + replyPayload.id).first();
-            })(response);
-
-            if (!$reply.length) {
-              clearPostFields();
-              resetFormState();
-              maybeMarkWatchedThreadSeen(response);
-              updateThreadPageState(response);
-              dispatchAfterPost(response);
-
-              try {
-                if (history && history.replaceState) {
-                  history.replaceState(
-                    null,
-                    document.title,
-                    window.location.pathname + window.location.search + "#" + response.id
-                  );
-                } else {
-                  window.location.hash = response.id;
-                }
-              } catch (_error) {
-                window.location.hash = response.id;
-              }
-
-              alert(_("Reply posted. Refresh to see it."));
-              return;
-            }
-
-            var replyElement = document.getElementById(String(response.id)) || $reply[0];
-
-            try {
-              if (typeof window.syncBacklinksFromPost === "function") {
-                window.syncBacklinksFromPost($reply[0]);
-              }
-            } catch (error) {
-              console.error(error);
-            }
-
-            clearPostFields();
-            resetFormState();
-            maybeMarkWatchedThreadSeen(response);
-            updateThreadPageState(response);
-            dispatchAfterPost(response);
-
-            try {
-              if (
-                window.EirinchanFrontend &&
-                typeof window.EirinchanFrontend.dispatchNewPost === "function"
-              ) {
-                window.EirinchanFrontend.dispatchNewPost($reply[0]);
-              } else {
-                $(document).trigger("new_post", $reply[0]);
-              }
-            } catch (error) {
-              console.error(error);
-            }
-
-            window.requestAnimationFrame(function () {
-              window.requestAnimationFrame(function () {
-                try {
-                  if (history && history.replaceState) {
-                    history.replaceState(
-                      null,
-                      document.title,
-                      window.location.pathname + window.location.search + "#" + response.id
-                    );
-                  } else {
-                    window.location.hash = response.id;
-                  }
-                } catch (_error) {
-                  window.location.hash = response.id;
-                }
-
-                if (replyElement.scrollIntoView) {
-                  replyElement.scrollIntoView({ block: "start" });
-                } else {
-                  $(window).scrollTop($reply.offset().top);
-                }
-
-                try {
-                  highlightReply(response.id);
-                } catch (error) {
-                  console.error(error);
-                }
-
-                setTimeout(function () {
-                  $(window).trigger("scroll");
-                }, 50);
-              });
-            });
-          },
-          error: function (xhr) {
-            var message = parsedErrorMessage(xhr);
-            var csrfFailure = isCsrfFailure(xhr, message);
-
-            if (!uploading && xhr && xhr.responseJSON && xhr.responseJSON.banned) {
-              fallbackToBrowserSubmit();
-              return;
-            }
-
-            if (firstAttempt && csrfFailure) {
-              refreshCsrfToken()
-                .done(function () {
-                  submitAjax(false);
-                })
-                .fail(function () {
-                  alert(_("Your tab is out of date. Refresh the page and try again."));
-                  resetFormState();
-                });
-
-              return;
-            }
-
-            if (message) {
-              alert(message);
-            } else if (csrfFailure) {
-              alert(_("Your tab is out of date. Refresh the page and try again."));
-            } else if (xhr && xhr.status === 413) {
-              alert(_("The upload exceeds the server request size limit."));
-            } else if (xhr && xhr.status === 429) {
-              alert(_("The posting rate limit has been reached."));
-            } else if (xhr && xhr.status >= 400 && xhr.status < 500) {
-              alert(_("Your post was rejected by the server. Refresh and try again."));
-            } else if (xhr && xhr.status >= 500) {
-              alert(_("The server hit an internal error while processing your post. Please try again in a moment."));
-            } else {
-              alert(
-                _(
-                  "The server took too long to submit your post. Your post was probably still submitted. If it wasn't, we might be experiencing issues right now -- please try your post again later."
-                )
-              );
-            }
-
-            resetFormState();
-          },
-          complete: function () {
-            if ($submitInputs.val() !== _("Posted...")) {
-              $form.removeData("ajax-posting");
-            }
-          },
-          data: payload
-        },
-        "json"
-      );
+      if (checking) {
+        alert(message || _("Could not verify upload eligibility. No files were sent."));
+      } else if (message) {
+        alert(message);
+      } else if (csrfFailure) {
+        alert(_("Your tab is out of date. Refresh the page and try again."));
+      } else if (xhr && xhr.status === 413) {
+        alert(_("The upload exceeds the server request size limit."));
+      } else if (xhr && xhr.status === 429) {
+        alert(_("The posting rate limit has been reached."));
+      } else if (xhr && xhr.status >= 400 && xhr.status < 500) {
+        alert(_("Your post was rejected by the server. Refresh and try again."));
+      } else if (xhr && xhr.status >= 500) {
+        alert(_("The server hit an internal error while processing your post. Please try again in a moment."));
+      } else {
+        alert(
+          _(
+            "The server took too long to submit your post. Your post was probably still submitted. If it wasn't, we might be experiencing issues right now -- please try your post again later."
+          )
+        );
+      }
+      resetFormState();
     }
 
-    $submitInputs.val(_("Posting..."));
-    $submitInputs.attr("disabled", true);
-    submitAjax(true);
+    function sendPost(payload, files, firstAttempt) {
+      $(document).trigger("ajax_before_post", [payload, form]);
+
+      $.ajax({
+        url: ajaxPostUrl(form),
+        type: "POST",
+        dataType: "json",
+        cache: false,
+        contentType: false,
+        processData: false,
+        headers: {
+          "Accept": "application/json",
+          "X-CSRF-Token": payload.get("_csrf_token"),
+          "X-Requested-With": "XMLHttpRequest"
+        },
+        xhr: function () {
+          var xhr = $.ajaxSettings.xhr();
+
+          if (xhr.upload) {
+            xhr.upload.addEventListener("progress", updateProgress, false);
+          }
+
+          return xhr;
+        },
+        success: function (response) {
+          posted(response, payload, files);
+        },
+        error: function (xhr) {
+          failed(xhr, payload, files, firstAttempt, false);
+        },
+        data: payload
+      });
+    }
+
+    function appendReply(replyPayload) {
+      var existingReply = $("div.post#reply_" + replyPayload.id).first();
+      if (existingReply.length || !replyPayload.html) {
+        return existingReply;
+      }
+
+      var replyNode = $($.parseHTML(replyPayload.html, document, false));
+      var $threadRefreshTarget = $("#thread-refresh-target");
+
+      if ($threadRefreshTarget.length) {
+        $threadRefreshTarget.append(replyNode);
+      } else {
+        var $thread = $("div.thread").first();
+        if ($thread.length) {
+          $thread.append(replyNode);
+        }
+      }
+
+      return $("div.post#reply_" + replyPayload.id).first();
+    }
+
+    function linkReply(id) {
+      try {
+        history.replaceState(null, document.title,
+          window.location.pathname + window.location.search + "#" + id);
+      } catch (_error) {
+        window.location.hash = id;
+      }
+    }
+
+    function finishReply(response, payload, files) {
+      clearPostFields(payload, files);
+      resetFormState();
+      maybeMarkWatchedThreadSeen(response);
+      updateThreadPageState(response);
+      dispatchAfterPost(response);
+    }
+
+    function posted(response, payload, files) {
+      if (response && response.error) {
+        if (response.banned && !files.length) {
+          fallbackToBrowserSubmit();
+        } else {
+          alert(alertText(response));
+          resetFormState();
+        }
+
+        return;
+      }
+
+      if (response && response.feedback_submitted === true && response.status === "ok") {
+        $(form).find('textarea[name="body"]').each(function () {
+          if (this.value !== payload.get("body")) return;
+          this.value = "";
+          this.dispatchEvent(new Event("input", {bubbles: true}));
+          this.dispatchEvent(new Event("change", {bubbles: true}));
+        });
+        resetFormState();
+        alert("Feedback submitted!");
+        return;
+      }
+
+      if (!(response && response.redirect && response.id)) {
+        alert(_("An unknown error occurred when posting!"));
+        resetFormState();
+        return;
+      }
+
+      if (!isReply) {
+        dispatchAfterPost(response);
+        document.location = response.redirect;
+        return;
+      }
+
+      $submitInputs.val(_("Posted..."));
+
+      var $reply = appendReply(response);
+
+      if (!$reply.length) {
+        finishReply(response, payload, files);
+
+        linkReply(response.id);
+
+        alert(_("Reply posted. Refresh to see it."));
+        return;
+      }
+
+      var replyElement = document.getElementById(String(response.id)) || $reply[0];
+
+      try {
+        if (typeof window.syncBacklinksFromPost === "function") {
+          window.syncBacklinksFromPost($reply[0]);
+        }
+      } catch (error) {
+        console.error(error);
+      }
+
+      finishReply(response, payload, files);
+
+      try {
+        if (
+          window.EirinchanFrontend &&
+          typeof window.EirinchanFrontend.dispatchNewPost === "function"
+        ) {
+          window.EirinchanFrontend.dispatchNewPost($reply[0]);
+        } else {
+          $(document).trigger("new_post", $reply[0]);
+        }
+      } catch (error) {
+        console.error(error);
+      }
+
+      window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () {
+          linkReply(response.id);
+
+          if (replyElement.scrollIntoView) {
+            replyElement.scrollIntoView({ block: "start" });
+          } else {
+            $(window).scrollTop($reply.offset().top);
+          }
+
+          try {
+            highlightReply(response.id);
+          } catch (error) {
+            console.error(error);
+          }
+
+          setTimeout(function () {
+            $(window).trigger("scroll");
+          }, 50);
+        });
+      });
+    }
+
+    $form.data("ajax-posting", true);
+    $submitInputs.val(_("Posting...")).attr("disabled", true);
+    start();
     return false;
   });
 });
