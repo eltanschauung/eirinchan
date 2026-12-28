@@ -24,7 +24,6 @@ defmodule Eirinchan.Posts do
   alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias Eirinchan.ThreadPaths
-  alias Eirinchan.Uploads
   alias Eirinchan.LogSystem
   alias Eirinchan.ModerationLog
   alias EirinchanWeb.FragmentCache
@@ -137,11 +136,10 @@ defmodule Eirinchan.Posts do
          %Post{} = post <- get_post_record(repo, board, normalized_post_id),
          :ok <- validate_delete_password(post, password),
          :ok <- validate_public_delete_age(post, config),
-         file_paths <- post_delete_file_paths(post, repo),
-         {:ok, _deleted_post} <- repo.delete(post) do
+         {:ok, removal} <- Eirinchan.Posts.MediaCleanup.delete(post, repo) do
       _ = maybe_recalculate_thread_bump_after_delete(post, config, repo)
       _ = sync_thread_metrics(board, post.thread_id, repo: repo)
-      Enum.each(file_paths, &Uploads.remove/1)
+      Eirinchan.Posts.MediaCleanup.remove(removal, repo)
 
       result =
         if is_nil(post.thread_id) do
@@ -1463,49 +1461,6 @@ defmodule Eirinchan.Posts do
       last_reply_at: stats.last_reply_at,
       image_count: stats.primary_images + extra_image_count
     }
-  end
-
-  defp post_delete_file_paths(%Post{thread_id: nil, id: thread_id} = thread, repo) do
-    reply_paths =
-      repo.all(
-        from post in Post,
-          where: post.thread_id == ^thread_id,
-          select: {post.file_path, post.thumb_path}
-      )
-
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          join: post in Post,
-          on: post_file.post_id == post.id,
-          where: post.id == ^thread_id or post.thread_id == ^thread_id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      thread.file_path,
-      thread.thumb_path
-      | Enum.flat_map(reply_paths ++ extra_paths, fn {file_path, thumb_path} ->
-          [file_path, thumb_path]
-        end)
-    ]
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp post_delete_file_paths(%Post{} = post, repo) do
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          where: post_file.post_id == ^post.id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      post.file_path,
-      post.thumb_path
-      | Enum.flat_map(extra_paths, fn {file_path, thumb_path} -> [file_path, thumb_path] end)
-    ]
-    |> Enum.reject(&is_nil/1)
   end
 
   defp image_count(post), do: if(image_post?(post), do: 1, else: 0)

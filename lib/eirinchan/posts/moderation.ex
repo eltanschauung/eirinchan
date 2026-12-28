@@ -46,11 +46,10 @@ defmodule Eirinchan.Posts.Moderation do
   end
 
   defp delete_selected(board, post, repo, config) do
-    with file_paths <- post_delete_file_paths(post, repo),
-         {:ok, _deleted_post} <- repo.delete(post) do
+    with {:ok, removal} <- Eirinchan.Posts.MediaCleanup.delete(post, repo) do
       _ = Posts.recalculate_thread_bump(board, post.thread_id, config: config, repo: repo)
       _ = Posts.sync_thread_metrics(board, post.thread_id, repo: repo)
-      Enum.each(file_paths, &Uploads.remove/1)
+      Eirinchan.Posts.MediaCleanup.remove(removal, repo)
 
       result =
         if is_nil(post.thread_id) do
@@ -907,49 +906,6 @@ defmodule Eirinchan.Posts.Moderation do
   end
 
   defp path_present?(value), do: not is_nil(value)
-
-  defp post_delete_file_paths(%Post{thread_id: nil, id: thread_id} = thread, repo) do
-    reply_paths =
-      repo.all(
-        from post in Post,
-          where: post.thread_id == ^thread_id,
-          select: {post.file_path, post.thumb_path}
-      )
-
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          join: post in Post,
-          on: post_file.post_id == post.id,
-          where: post.id == ^thread_id or post.thread_id == ^thread_id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      thread.file_path,
-      thread.thumb_path
-      | Enum.flat_map(reply_paths ++ extra_paths, fn {file_path, thumb_path} ->
-          [file_path, thumb_path]
-        end)
-    ]
-    |> Enum.filter(&path_present?/1)
-  end
-
-  defp post_delete_file_paths(%Post{} = post, repo) do
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          where: post_file.post_id == ^post.id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      post.file_path,
-      post.thumb_path
-      | Enum.flat_map(extra_paths, fn {file_path, thumb_path} -> [file_path, thumb_path] end)
-    ]
-    |> Enum.filter(&path_present?/1)
-  end
 
   defp has_primary_file?(%Post{file_path: file_path}) when is_binary(file_path),
     do: file_path != "" and file_path != @deleted_file_sentinel

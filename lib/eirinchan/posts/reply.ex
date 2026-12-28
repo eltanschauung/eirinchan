@@ -3,7 +3,7 @@ defmodule Eirinchan.Posts.Reply do
   import Ecto.Query, only: [from: 2]
   alias Eirinchan.Posts.{Email, Post}
 
-  def apply_effects(nil, _attrs, _config, _repo, _now), do: :ok
+  def apply_effects(nil, _attrs, _config, _repo, _now), do: []
 
   def apply_effects(thread, attrs, config, repo, now) do
     maybe_bump_thread(thread, attrs, config, repo, now)
@@ -53,18 +53,23 @@ defmodule Eirinchan.Posts.Reply do
     if thread.cycle and config.cycle_limit not in [0, nil] do
       replies =
         repo.all(
-          from post in Post,
+          from(post in Post,
             where: post.thread_id == ^thread.id,
             order_by: [desc: post.inserted_at, desc: post.id],
             offset: ^config.cycle_limit,
             select: post.id
+          )
         )
 
-      if replies != [] do
-        repo.delete_all(from post in Post, where: post.id in ^replies)
-      end
-    end
+      jobs = Eirinchan.Posts.MediaCleanup.schedule(replies, repo)
 
-    :ok
+      if replies != [] do
+        repo.delete_all(from(post in Post, where: post.id in ^replies))
+      end
+
+      jobs
+    else
+      []
+    end
   end
 end

@@ -78,8 +78,9 @@ defmodule Eirinchan.Posts.Persistence do
         {:ok, {:admission_rejected, reason}} ->
           {:error, reason}
 
-        {:ok, post} ->
+        {:ok, {post, removal}} ->
           Process.delete(cleanup_key)
+          Eirinchan.Posts.MediaCleanup.remove(removal, s.repo)
           {:ok, post}
 
         {:error, _} = error ->
@@ -145,23 +146,25 @@ defmodule Eirinchan.Posts.Persistence do
          :ok <- maybe_increment_april_fools_team(post, config, repo),
          :ok <- store_citations(board, post, repo),
          :ok <- Eirinchan.AccessList.record_successful_post(grant, post, request, config, repo),
-         :ok <- finish_insert(s, post, after_insert) do
+         {:ok, removal} <- finish_insert(s, post, after_insert) do
       unless s.upload?, do: Antispam.log_post(board, attrs, request, repo: repo)
-      post
+      {post, removal}
     else
       {:error, reason} -> repo.rollback(reason)
     end
   end
 
   defp finish_insert(s, post, :submission) do
-    with :ok <- Reply.apply_effects(s.thread, s.attrs, s.config, s.repo, s.now) do
-      Posts.refresh_thread_metrics(s.thread || post, s.repo)
+    removal = Reply.apply_effects(s.thread, s.attrs, s.config, s.repo, s.now)
+    with :ok <- Posts.refresh_thread_metrics(s.thread || post, s.repo) do
+      {:ok, removal}
     end
   end
 
   defp finish_insert(s, post, callback) do
-    with :ok <- callback.() do
-      Posts.sync_thread_metrics(s.board, post.thread_id || post.id, repo: s.repo)
+    with :ok <- callback.(),
+         :ok <- Posts.sync_thread_metrics(s.board, post.thread_id || post.id, repo: s.repo) do
+      {:ok, []}
     end
   end
 

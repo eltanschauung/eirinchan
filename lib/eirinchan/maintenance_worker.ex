@@ -50,6 +50,7 @@ defmodule Eirinchan.MaintenanceWorker do
   end
 
   defp safe_run(config, repo) do
+    Eirinchan.Posts.MediaCleanup.retry(repo)
     Maintenance.run_if_due(config, repo: repo)
   rescue
     error ->
