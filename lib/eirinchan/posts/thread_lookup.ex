@@ -188,6 +188,7 @@ defmodule Eirinchan.Posts.ThreadLookup do
       last_posts,
       config.noko50_min,
       config.noko50_count,
+      thread.inserted_at,
       thread.updated_at,
       thread.bump_at,
       stats.reply_count,
