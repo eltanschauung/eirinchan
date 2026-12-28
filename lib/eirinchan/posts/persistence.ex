@@ -95,7 +95,8 @@ defmodule Eirinchan.Posts.Persistence do
     with :ok <- reject_recent_duplicate_thread(board, s.thread, attrs, repo, config, s.now),
          :ok <- reject_recent_duplicate_post(board, attrs, repo, config, s.now),
          {:ok, locked} <- lock_board(board, repo),
-         {:ok, thread} <- lock_reply(s, after_insert) do
+         {:ok, thread} <- lock_reply(s, after_insert),
+         :ok <- Validation.confirm_upload(board, thread, attrs, config, repo) do
       case text_post_admission(locked, attrs, s.request, repo, config, s.upload?) do
         :ok -> write(%{s | board: locked, thread: thread}, after_insert, key)
         # Preserve browser abuse signals on refusal before any post mutation.

@@ -178,6 +178,18 @@ defmodule Eirinchan.Posts.Validation do
     end
   end
 
+  # The parent is locked for a reply. Global checks must also serialize
+  # matching files across boards. Sort keys to avoid opposing lock orders.
+  def confirm_upload(board, thread, attrs, config, repo) do
+    if config.duplicate_file_mode == "global" do
+      for digest <- attrs |> upload_md5s() |> Enum.uniq() |> Enum.sort() do
+        repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["file:" <> digest])
+      end
+    end
+
+    validate_duplicate_upload(board, thread, attrs, config, repo)
+  end
+
   def validate_duplicate_upload(_board, _thread, attrs, _config, _repo)
       when not is_map_key(attrs, "__upload_entries__"),
       do: :ok
