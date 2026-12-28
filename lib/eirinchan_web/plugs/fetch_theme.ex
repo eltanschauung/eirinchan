@@ -91,7 +91,7 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
 
   defp board_theme_identifier(conn, board) do
     conn.cookies["board_themes"]
-    |> decode_board_themes_cookie()
+    |> ThemeRegistry.board_preferences()
     |> Map.get(board.uri)
     |> normalize_theme_identifier()
   end
@@ -102,27 +102,12 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
 
   defp primary_public_board_theme_identifier(conn, nil, primary_board_uri) do
     conn.cookies["board_themes"]
-    |> decode_board_themes_cookie()
+    |> ThemeRegistry.board_preferences()
     |> Map.get(primary_board_uri)
     |> normalize_theme_identifier()
   end
 
   defp primary_public_board(primary_board_uri), do: Boards.get_board_by_uri(primary_board_uri)
-
-  defp decode_board_themes_cookie(value) when is_binary(value) do
-    decoded_value =
-      case URI.decode(value) do
-        ^value -> value
-        decoded -> decoded
-      end
-
-    case Jason.decode(decoded_value) do
-      {:ok, %{} = decoded} -> decoded
-      _ -> %{}
-    end
-  end
-
-  defp decode_board_themes_cookie(_value), do: %{}
 
   defp board_default_theme(nil), do: nil
 

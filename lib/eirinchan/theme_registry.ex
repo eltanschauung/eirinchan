@@ -1,5 +1,5 @@
 defmodule Eirinchan.ThemeRegistry do
-  @moduledoc false
+  @moduledoc "Installable page features and their configuration fields."
 
   @title %{name: "title", title: "Title", type: "text", default: "", max: 200}
   @subtitle %{
