@@ -28,7 +28,7 @@ defmodule EirinchanWeb.BanList do
         else: base
 
     # Masked display values are computed by the presentation layer.
-    if filters["search"] != "" or params["sort_by"] in ["mask", "board", "reason"] do
+    if filters["search"] != "" or params["sort_by"] == "mask" do
       from(b in base,
         order_by: [desc: b.active, desc: b.inserted_at, desc: b.id],
         preload: [:mod_user]
@@ -45,16 +45,10 @@ defmodule EirinchanWeb.BanList do
       if page > pages do
         {:error, :not_found}
       else
-        order =
-          case {params["sort_by"], params["sort_dir"]} do
-            {"created", "desc"} -> [desc: :inserted_at, desc: :id]
-            {"created", _} -> [asc: :inserted_at, asc: :id]
-            _ -> [desc: :active, desc: :inserted_at, desc: :id]
-          end
+        ordered = order_query(base, params["sort_by"], params["sort_dir"])
 
         rows =
-          from(b in base,
-            order_by: ^order,
+          from(b in ordered,
             limit: ^size,
             offset: ^((page - 1) * size),
             preload: [:mod_user]
@@ -66,6 +60,32 @@ defmodule EirinchanWeb.BanList do
          %{entries: rows, total_entries: total, total_pages: pages, page: page, page_size: size}}
       end
     end
+  end
+
+  defp order_query(base, field, sort_dir) do
+    direction = if sort_dir == "desc", do: :desc, else: :asc
+
+    sorted =
+      case field do
+        "board" ->
+          from(b in base,
+            left_join: board in assoc(b, :board),
+            order_by: [{^direction, fragment("lower(coalesce(?, '')) COLLATE \"C\"", board.uri)}]
+          )
+
+        "reason" ->
+          from(b in base,
+            order_by: [{^direction, fragment("lower(coalesce(?, '')) COLLATE \"C\"", b.reason)}]
+          )
+
+        "created" ->
+          from(b in base, order_by: [{^direction, b.inserted_at}])
+
+        _ ->
+          base
+      end
+
+    from(b in sorted, order_by: [desc: b.active, desc: b.inserted_at, desc: b.id])
   end
 
   defp filter_ban_rows(rows, ""), do: rows
