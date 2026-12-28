@@ -728,18 +728,15 @@ defmodule EirinchanWeb.PostView do
   end
 
   def body_segments(post, board, thread, config, opts \\ []) do
-    quote_hrefs =
-      Keyword.get(opts, :local_quote_hrefs) ||
-        local_quote_hrefs(
-          post,
-          board,
-          thread,
-          config,
-          Keyword.get(opts, :prefer_last_posts?, true)
-        )
-
     body = display_body(post, config) || ""
-    opts = Keyword.merge(opts, local_quote_hrefs: quote_hrefs, cross_links: cross_links(body, board, config))
+
+    {local, cross} =
+      Keyword.get(opts, :quote_links) ||
+        {Keyword.get(opts, :local_quote_hrefs) ||
+           local_quote_hrefs(post, board, thread, config, Keyword.get(opts, :prefer_last_posts?, true)),
+         cross_links([body], config)}
+
+    opts = Keyword.merge(opts, local_quote_hrefs: local, cross_links: cross)
 
     body
     |> String.replace("\r\n", "\n")
@@ -1420,23 +1417,31 @@ defmodule EirinchanWeb.PostView do
     end
   end
 
-  defp cross_links(body, board, config) do
-    if String.contains?(body, ">>>/") do
+  def quote_links(posts, board, config) do
+    bodies = Enum.map(posts, &(display_body(&1, config) || ""))
+    {local_quote_hrefs(posts, board, config), cross_links(bodies, config)}
+  end
+
+  defp cross_links(bodies, config) do
+    candidates = Enum.filter(bodies, &String.contains?(&1, ">>>/"))
+
+    if candidates != [] do
       pattern = Map.get(config, :board_regex, "[a-zA-Z0-9_]+")
       regex = Regex.compile!("&gt;&gt;&gt;/((?:#{pattern})f?)/(\\d+)?", "u")
-      groups =
-        Regex.scan(regex, html_escape_to_string(body), capture: :all_but_first)
-        |> Enum.uniq()
-        |> Enum.filter(&match?([_, id] when id != "", &1))
-        |> Enum.group_by(&hd/1, &List.last/1)
 
-      links = for {uri, ids} <- groups,
-          target = if(uri == board.uri, do: board, else: Boards.get_board_by_uri(uri)),
-          target != nil,
-          {id, post} <- Posts.public_posts_map(target, ids),
-          into: %{} do
-        {{uri, Integer.to_string(id)}, ThreadPaths.thread_path(target, post.thread || post, config) <> "##{id}"}
-      end
+      pairs =
+        for body <- candidates,
+            [uri, id] <- Regex.scan(regex, html_escape_to_string(body), capture: :all_but_first),
+            id != "",
+            do: {uri, id}
+
+      links =
+        for {uri, id, parent_id, parent_slug, slug} <- Posts.cross_quote_targets(pairs), into: %{} do
+          thread_slug = if parent_id, do: parent_slug, else: slug
+          path = ThreadPaths.thread_path_from_public_id(uri, parent_id || id, thread_slug, config)
+          {{uri, Integer.to_string(id)}, path <> "##{id}"}
+        end
+
       {regex, links}
     end
   end

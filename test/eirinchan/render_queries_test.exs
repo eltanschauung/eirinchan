@@ -30,6 +30,27 @@ defmodule Eirinchan.RenderQueriesTest do
     end)
   end
 
+  test "a page resolves cross-board replies once and keeps the correct parent paths" do
+    b = board_fixture(%{config_overrides: %{generation_strategy: "defer"}})
+    other = board_fixture(%{config_overrides: %{generation_strategy: "defer"}})
+    c = Config.compose(nil, %{}, b.config_overrides)
+    t = thread_fixture(b)
+    parent = thread_fixture(other, %{subject: "Referenced topic"})
+    reply = reply_fixture(other, parent)
+    posts = List.duplicate(%{t | body: ">>>/#{other.uri}/#{reply.public_id} >>>/#{b.uri}/#{t.public_id}"}, 20)
+    path = Eirinchan.ThreadPaths.thread_path(other, parent, c) <> "##{reply.public_id}"
+
+    assert count(fn ->
+             {_, {_, links}} = batch = EirinchanWeb.PostView.quote_links(posts, b, c)
+             assert links[{other.uri, to_string(reply.public_id)}] == path
+             assert map_size(links) == 2
+
+             for post <- posts do
+               EirinchanWeb.PostView.body_segments(post, b, t, c, quote_links: batch)
+             end
+           end) == 1
+  end
+
   test "board reads batch missing previews and reuse warm entries" do
     b = board_fixture(%{config_overrides: %{generation_strategy: "defer"}})
     c = Config.compose(nil, %{}, b.config_overrides)

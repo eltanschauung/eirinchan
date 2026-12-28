@@ -268,7 +268,7 @@
   <% end %>
 </div>
 
-<% local_quote_hrefs = PostView.local_quote_hrefs([post | @summary.replies], @board, @config) %>
+<% quote_links = PostView.quote_links([post | @summary.replies], @board, @config) %>
 <div
   class="thread"
   id={"thread_#{PostView.public_post_id(post)}"}
@@ -362,7 +362,7 @@
       thread={post}
       config={@config}
       op?={true}
-      local_quote_hrefs={local_quote_hrefs}
+      quote_links={quote_links}
     />
   </div>
 
@@ -432,7 +432,7 @@
           board={@board}
           thread={post}
           config={@config}
-          local_quote_hrefs={local_quote_hrefs}
+          quote_links={quote_links}
         />
       </div>
       <br class="clear" />
