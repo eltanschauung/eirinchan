@@ -21,6 +21,7 @@ defmodule Eirinchan.Posts do
   alias Eirinchan.Posts.Pruning, as: PostsPruning
   alias Eirinchan.Pagination
   alias Eirinchan.Repo
+  alias Eirinchan.Posts.Search
   alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias Eirinchan.ThreadPaths
@@ -727,36 +728,7 @@ defmodule Eirinchan.Posts do
   @spec search_posts(BoardRecord.t(), String.t(), keyword()) ::
           {:ok, [Post.t()]} | {:query_too_broad | :query_too_complex, [Post.t()]}
   def search_posts(%BoardRecord{} = board, phrase, opts \\ []) do
-    repo = Keyword.get(opts, :repo, Repo)
-    limit = Keyword.get(opts, :limit, 100)
-    max_terms = Config.positive_integer(Keyword.get(opts, :max_terms), 12)
-    {query_text, filters} = extract_search_query_parts(phrase)
-
-    cond do
-      search_query_too_broad?(query_text, filters) ->
-        {:query_too_broad, []}
-
-      search_term_count(query_text, filters) > max_terms ->
-        {:query_too_complex, []}
-
-      true ->
-        posts =
-          from(post in Post,
-            where: post.board_id == ^board.id,
-            order_by: [desc: post.inserted_at, desc: post.id],
-            limit: ^limit
-          )
-          |> apply_search_text(query_text)
-          |> apply_search_filters(filters)
-          |> repo.all()
-          |> repo.preload([:board, :thread])
-
-        if length(posts) == limit do
-          {:query_too_broad, posts}
-        else
-          {:ok, posts}
-        end
-    end
+    Search.for_board(board, phrase, opts)
   end
 
   @spec list_cites_for_post(Post.t() | integer(), keyword()) :: [Cite.t()]
@@ -1562,81 +1534,6 @@ defmodule Eirinchan.Posts do
     end
   end
 
-  defp extract_search_query_parts(value) do
-    pattern = ~r/(^|\s)(\w+):("(.*)?"|[^\s]*)/u
-
-    Regex.scan(pattern, value, capture: :all_but_first)
-    |> Enum.reduce({value, %{}}, fn captures, {current, filters} ->
-      [prefix, name, raw_value | rest] = captures
-      quoted_value = List.first(rest)
-      filter_name = String.downcase(name)
-      filter_value = if quoted_value not in [nil, ""], do: quoted_value, else: raw_value
-
-      if filter_name in ["id", "thread", "subject", "name"] do
-        {
-          current
-          |> String.replace(prefix <> name <> ":" <> raw_value, prefix, global: false)
-          |> String.trim(),
-          Map.put(filters, filter_name, String.trim(filter_value))
-        }
-      else
-        {current, filters}
-      end
-    end)
-  end
-
-  defp search_query_too_broad?(query_text, filters) do
-    filters == %{} and not Regex.match?(~r/[^*^\s]/u, query_text || "")
-  end
-
-  defp search_term_count(query_text, filters) do
-    [query_text | Map.values(filters)]
-    |> Enum.flat_map(&tokenize_search_terms/1)
-    |> Enum.count(&(String.trim(&1) != ""))
-  end
-
-  defp apply_search_text(query, nil), do: query
-  defp apply_search_text(query, ""), do: query
-
-  defp apply_search_text(query, value) do
-    Enum.reduce(search_patterns(value), query, fn pattern, scoped_query ->
-      from post in scoped_query, where: ilike(post.body, ^pattern)
-    end)
-  end
-
-  defp apply_search_filters(query, filters) do
-    Enum.reduce(filters, query, fn
-      {"id", value}, scoped_query ->
-        case Integer.parse(value) do
-          {public_id, ""} -> from post in scoped_query, where: post.public_id == ^public_id
-          _ -> scoped_query
-        end
-
-      {"thread", value}, scoped_query ->
-        case Integer.parse(value) do
-          {thread_public_id, ""} ->
-            from post in scoped_query,
-              left_join: thread in Post,
-              on: thread.id == coalesce(post.thread_id, post.id),
-              where: thread.public_id == ^thread_public_id
-
-          _ ->
-            scoped_query
-        end
-
-      {"subject", value}, scoped_query ->
-        from post in scoped_query,
-          where: fragment("lower(coalesce(?, '')) = lower(?)", post.subject, ^value)
-
-      {"name", value}, scoped_query ->
-        from post in scoped_query,
-          where: fragment("lower(coalesce(?, '')) = lower(?)", post.name, ^value)
-
-      {_unknown, _value}, scoped_query ->
-        scoped_query
-    end)
-  end
-
   defp parse_search_filter(term) do
     case Regex.run(~r/^(id|thread|subject|name):(.*)$/u, term, capture: :all_but_first) do
       ["id", id] ->
@@ -1663,51 +1560,18 @@ defmodule Eirinchan.Posts do
   end
 
   defp apply_field_search(query, field_name, value) do
-    Enum.reduce(search_patterns(value), query, fn pattern, scoped_query ->
+    Enum.reduce(Search.patterns(value), query, fn pattern, scoped_query ->
       from post in scoped_query, where: ilike(field(post, ^field_name), ^pattern)
     end)
   end
 
   defp apply_generic_search(query, value) do
-    Enum.reduce(search_patterns(value), query, fn pattern, scoped_query ->
+    Enum.reduce(Search.patterns(value), query, fn pattern, scoped_query ->
       from post in scoped_query,
         where:
           ilike(post.body, ^pattern) or ilike(post.subject, ^pattern) or
             ilike(post.name, ^pattern)
     end)
-  end
-
-  defp search_patterns(value) do
-    value
-    |> tokenize_search_terms()
-    |> Enum.map(&wildcard_pattern/1)
-  end
-
-  defp tokenize_search_terms(value) do
-    matches = Regex.scan(~r/"([^\"]+)"|(\S+)/u, value, capture: :all_but_first)
-
-    terms =
-      Enum.map(matches, fn captures ->
-        Enum.find(captures, &(&1 not in [nil, ""]))
-      end)
-
-    if terms == [] do
-      [String.trim(value)]
-    else
-      Enum.reject(terms, &(&1 == ""))
-    end
-  end
-
-  defp wildcard_pattern(term) do
-    escaped =
-      term
-      |> String.replace("\\", "\\\\")
-      |> String.replace("%", "\\%")
-      |> String.replace("_", "\\_")
-      |> String.replace("*", "%")
-      |> String.replace("?", "_")
-
-    "%#{escaped}%"
   end
 
   defp validate_delete_password(%Post{} = post, provided_password),

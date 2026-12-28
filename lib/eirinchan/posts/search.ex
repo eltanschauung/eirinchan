@@ -65,6 +65,48 @@ defmodule Eirinchan.Posts.Search do
     |> length()
   end
 
+  # Compatibility API for single-board callers. Inline names and subjects
+  # have historically been exact, case-insensitive matches here.
+  def for_board(board, phrase, opts) do
+    repo = Keyword.get(opts, :repo, Repo)
+    limit = Keyword.get(opts, :limit, 100)
+    max_terms = Eirinchan.Runtime.Config.positive_integer(opts[:max_terms], 12)
+    {text, filters} = extract_legacy_filters(phrase)
+    terms = Enum.flat_map([text | Map.values(filters)], &tokenize/1)
+
+    cond do
+      filters == %{} and not Regex.match?(~r/[^*^\s]/u, text) ->
+        {:query_too_broad, []}
+
+      length(terms) > max_terms ->
+        {:query_too_complex, []}
+
+      true ->
+        posts =
+          from(post in Post,
+            where: post.board_id == ^board.id,
+            order_by: [desc: post.inserted_at, desc: post.id],
+            limit: ^limit
+          )
+          |> apply_text(text)
+          |> apply_public_id(filters["id"])
+          |> apply_thread(filters["thread"], [board.id])
+          |> exact_field(:subject, filters["subject"])
+          |> exact_field(:name, filters["name"])
+          |> repo.all()
+          |> repo.preload([:board, :thread])
+
+        if length(posts) == limit, do: {:query_too_broad, posts}, else: {:ok, posts}
+    end
+  end
+
+  defp exact_field(query, _, nil), do: query
+
+  defp exact_field(query, field_name, value) do
+    from post in query,
+      where: fragment("lower(coalesce(?, '')) = lower(?)", field(post, ^field_name), ^value)
+  end
+
   @spec run([BoardRecord.t()], map(), keyword()) :: {:ok, map()} | {:error, :unavailable}
   def run(boards, criteria, opts \\ []) when is_list(boards) do
     repo = Keyword.get(opts, :repo, Repo)
@@ -349,7 +391,7 @@ defmodule Eirinchan.Posts.Search do
     |> then(fn {text, filters} -> {String.trim(text), filters} end)
   end
 
-  defp patterns(value), do: value |> tokenize() |> Enum.map(&wildcard_pattern/1)
+  def patterns(value), do: value |> tokenize() |> Enum.map(&wildcard_pattern/1)
 
   defp tokenize(nil), do: []
 
