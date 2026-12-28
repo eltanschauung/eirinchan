@@ -18,6 +18,23 @@ defmodule Eirinchan.AccessLog do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  # HTTP responses must not wait for disk or retention. Keep synchronous
+  # writes available to callers that need confirmation.
+  def enqueue(line) do
+    case :persistent_term.get(__MODULE__, nil) do
+      {pid, counters} ->
+        if :atomics.add_get(counters, 1, 1) <= 4096 do
+          GenServer.cast(pid, {:write, IO.iodata_to_binary(line)})
+        else
+          :atomics.sub(counters, 1, 1)
+          :atomics.add(counters, 2, 1)
+          {:error, :overloaded}
+        end
+
+      nil -> {:error, :unavailable}
+    end
+  end
+
   def purge_older_than(%DateTime{} = cutoff, server \\ __MODULE__) do
     GenServer.call(server, {:purge_older_than, cutoff}, 120_000)
   end
@@ -33,7 +50,12 @@ defmodule Eirinchan.AccessLog do
     path = Keyword.get(opts, :path) || Application.fetch_env!(:eirinchan, :access_log_path)
     path = Path.expand(path)
 
+    counters = :atomics.new(2, [])
+    if Keyword.get(opts, :name, __MODULE__) == __MODULE__,
+      do: :persistent_term.put(__MODULE__, {self(), counters})
+
     state = %{
+      counters: counters,
       path: path,
       io: nil,
       reopen_after: 0,
@@ -43,6 +65,15 @@ defmodule Eirinchan.AccessLog do
     }
 
     {:ok, open_log(state)}
+  end
+
+  @impl true
+  def handle_cast({:write, line}, state) do
+    :atomics.sub(state.counters, 1, 1)
+    case write_line(maybe_reopen(state), line) do
+      {:ok, next} -> {:noreply, next}
+      {:error, _, next} -> {:noreply, next}
+    end
   end
 
   @impl true
@@ -69,11 +100,13 @@ defmodule Eirinchan.AccessLog do
   end
 
   def handle_call(:stats, _from, state) do
-    {:reply, Map.take(state, [:writes, :write_errors, :purged_lines]), state}
+    stats = Map.take(state, [:writes, :write_errors, :purged_lines])
+    {:reply, Map.put(stats, :dropped, :atomics.get(state.counters, 2)), state}
   end
 
   @impl true
   def terminate(_reason, state) do
+    if Process.whereis(__MODULE__) == self(), do: :persistent_term.erase(__MODULE__)
     _ = close_log(state)
     :ok
   end

@@ -22,6 +22,7 @@ defmodule EirinchanWeb.Plugs.AccessLogTest do
     |> put_req_header("user-agent", "Test Browser")
     |> get("/api/boards.json?token=top-secret")
 
+    assert %{writes: 1} = AccessLog.stats()
     [line] = File.read!(path) |> String.split("\n", trim: true)
     [host | _] = String.split(line, " ")
 
@@ -60,6 +61,7 @@ defmodule EirinchanWeb.Plugs.AccessLogTest do
     |> AccessLogPlug.call([])
     |> send_resp(500, "error")
 
+    assert %{writes: 1} = AccessLog.stats()
     assert File.read!(path) =~ ~s|"POST /api/you-markers/bant HTTP/1.1" 500|
   end
 
