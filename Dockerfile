@@ -57,6 +57,8 @@ RUN apt-get update \
       curl \
       ffmpeg \
       file \
+      qpdf \
+      util-linux \
       gosu \
       imagemagick \
       libncurses6 \

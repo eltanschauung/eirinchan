@@ -25,6 +25,8 @@ Shoot me a question on Telegram if you need help: @eltanschauung
 
 # Installation
 
+PDF uploads require `file`, `qpdf` 11 or newer and `prlimit` (util-linux). Docker includes them. Encrypted PDFs, embedded files, scripts and automatic actions are rejected. PDFs are served as downloads.
+
 The supported production installation uses Docker Compose. Before starting:
 
 - install Docker Engine, a current Docker Compose plugin with `up --wait`, Bash,
