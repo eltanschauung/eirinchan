@@ -91,3 +91,16 @@ div.pages.pagination {
   box-sizing: border-box;
   max-width: calc(100% - 8px);
 }
+
+/* Keep post controls on the first text line while the identity and post links
+   retain normal inline wrapping. Theme checkboxes used to float independently. */
+.intro > :is(input.delete, .post-btn, .thread-top-controls) {
+  float: none;
+  vertical-align: middle;
+  /* CSS middle centers on lowercase x-height. Center on capitals like the name. */
+  translate: 0 calc((1ex - 1cap) / 2);
+}
+
+.intro > input.delete {
+  margin-block: 0;
+}
