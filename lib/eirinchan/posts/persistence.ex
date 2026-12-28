@@ -3,7 +3,7 @@ defmodule Eirinchan.Posts.Persistence do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Eirinchan.AprilFoolsTeams
+  alias Eirinchan.Posts.SiteHooks
   alias Eirinchan.Antispam
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.PosterIds
@@ -144,7 +144,7 @@ defmodule Eirinchan.Posts.Persistence do
          {:ok, post} <- maybe_assign_poster_id(post, attrs, repo, config),
          {:ok, post} <-
            store_uploads(board, post, Map.get(attrs, "__upload_entries__", []), repo, config, key),
-         :ok <- maybe_increment_april_fools_team(post, config, repo),
+         :ok <- SiteHooks.record_post(post, config, repo),
          :ok <- store_citations(board, post, repo),
          :ok <- Eirinchan.AccessList.record_successful_post(grant, post, request, config, repo),
          {:ok, removal} <- finish_insert(s, post, after_insert) do
@@ -422,16 +422,6 @@ defmodule Eirinchan.Posts.Persistence do
           _ ->
             {:ok, post}
         end
-    end
-  end
-
-  defp maybe_increment_april_fools_team(%Post{} = post, config, repo) do
-    team = post.team
-
-    if AprilFoolsTeams.enabled?(config) and is_integer(team) do
-      AprilFoolsTeams.increment_post_count(team, AprilFoolsTeams.image_post?(post), repo)
-    else
-      :ok
     end
   end
 

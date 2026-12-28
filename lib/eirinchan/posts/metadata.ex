@@ -12,7 +12,7 @@ defmodule Eirinchan.Posts.Metadata do
       |> put_request_ip(request)
       |> Map.put("cookie_ref", Eirinchan.BanCookie.target(request))
       |> Map.put("user_agent", Eirinchan.ClientMetadata.user_agent(request[:user_agent]))
-      |> Eirinchan.AprilFoolsTeams.assign_team(config)
+      |> Eirinchan.Posts.SiteHooks.assign_team(config)
 
     with {:ok, attrs} <- normalize_post_tag(attrs, config, op?),
          {:ok, attrs} <- normalize_proxy(attrs, config, request),

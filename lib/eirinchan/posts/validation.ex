@@ -8,7 +8,7 @@ defmodule Eirinchan.Posts.Validation do
   alias Eirinchan.Posts.PostFile
   alias Eirinchan.Posts.UploadPreparation
   alias Eirinchan.Uploads
-  alias Eirinchan.WhaleStickers
+  alias Eirinchan.Posts.SiteHooks
 
   def validate_body(op?, attrs, config) do
     require_body = if(op?, do: config.force_body_op, else: config.force_body)
@@ -115,7 +115,7 @@ defmodule Eirinchan.Posts.Validation do
 
   defp missing_required_file?(op?, attrs, config) do
     op? and config.force_image_op and not present_embed?(attrs) and
-      not (config.allow_sticker_op and WhaleStickers.contains_sticker?(attrs["body"], config))
+      not (config.allow_sticker_op and SiteHooks.contains_sticker?(attrs["body"], config))
   end
 
   defp validate_entries(entries, config, op?) do
