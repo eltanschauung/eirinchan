@@ -82,10 +82,8 @@ defmodule Eirinchan.ImportExportTest do
     assert Repo.get!(Eirinchan.Boards.BoardRecord, 9002).next_public_post_id == 1
   end
 
-  @tag :tmp_dir
-  test "portable files round trip across batches and preserve a previous file on failure", %{
-    tmp_dir: dir
-  } do
+  test "portable files round trip across batches and preserve a previous file on failure" do
+    dir = Eirinchan.Scratch.directory()
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     rows =

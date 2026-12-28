@@ -4,8 +4,8 @@ defmodule Eirinchan.UploadsTest do
   alias Eirinchan.Uploads
   import Eirinchan.UploadsFixtures, only: [raw_upload_fixture: 2]
 
-  @tag :tmp_dir
-  test "large GIF previews preserve timing, aspect ratio and frame limits", %{tmp_dir: dir} do
+  test "large GIF previews preserve timing, aspect ratio and frame limits" do
+    dir = Eirinchan.Scratch.directory()
     source = Path.join(dir, "large.gif")
     preview = Path.join(dir, "preview.gif")
     config = %{Eirinchan.Runtime.Config.compose() | thumb_keep_animation_frames: 2}
@@ -18,8 +18,8 @@ defmodule Eirinchan.UploadsTest do
              System.cmd("identify", ["-ping", "-format", "%Wx%H:%T ", preview])
   end
 
-  @tag :tmp_dir
-  test "GIF previews retain animation and recover when only the first frame renders", %{tmp_dir: dir} do
+  test "GIF previews retain animation and recover when only the first frame renders" do
+    dir = Eirinchan.Scratch.directory()
     source = Path.join(dir, "animation.gif")
     preview = Path.join(dir, "preview.gif")
     config = Eirinchan.Runtime.Config.compose()
