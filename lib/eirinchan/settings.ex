@@ -51,8 +51,10 @@ defmodule Eirinchan.Settings do
   end
 
   @spec installed_themes() :: [map()]
-  def installed_themes do
-    current_instance_config()
+  def installed_themes, do: installed_themes(current_instance_config())
+
+  defp installed_themes(config) do
+    config
     |> Map.get(:themes, %{})
     |> Map.get(:installed, [])
     |> Enum.map(&normalize_theme_definition/1)
@@ -60,8 +62,10 @@ defmodule Eirinchan.Settings do
   end
 
   @spec default_theme() :: binary() | nil
-  def default_theme do
-    current_instance_config()
+  def default_theme, do: default_theme(current_instance_config())
+
+  defp default_theme(config) do
+    config
     |> Map.get(:themes, %{})
     |> Map.get(:default)
     |> case do
@@ -120,13 +124,21 @@ defmodule Eirinchan.Settings do
   end
 
   def patch(changes) when is_map(changes) do
-    exclusive(fn ->
-      case persisted_instance_config_uncached() do
-        nil ->
-          if File.exists?(config_path()), do: {:error, :invalid_json}, else: write_config(changes)
+    modify(fn current -> {:ok, Map.merge(current, changes), :ok} end)
+  end
 
-        current ->
-          write_config(Map.merge(current, changes))
+  @doc "Apply a read-modify-write operation to the latest settings under the writer lock."
+  def modify(fun) when is_function(fun, 1) do
+    exclusive(fn ->
+      current = persisted_instance_config_uncached()
+
+      if is_nil(current) and File.exists?(config_path()) do
+        {:error, :invalid_json}
+      else
+        with {:ok, next, result} <- fun.(current || %{}),
+             :ok <- write_config(next) do
+          result
+        end
       end
     end)
   end
@@ -232,73 +244,56 @@ defmodule Eirinchan.Settings do
 
   @spec upsert_theme(map()) :: {:ok, map()} | {:error, :invalid_theme}
   def upsert_theme(attrs) when is_map(attrs) do
-    with %{name: name} = theme <-
-           normalize_theme_definition(attrs) do
-      config = current_instance_config()
+    case normalize_theme_definition(attrs) do
+      nil ->
+        {:error, :invalid_theme}
 
-      themes =
-        config
-        |> Map.get(:themes, %{})
-        |> Map.get(:installed, [])
-        |> Enum.map(&normalize_theme_definition/1)
+      theme ->
+        modify(fn config ->
+          updated =
+            installed_themes(config)
+            |> Enum.reject(&(&1.name == theme.name))
+            |> then(&[theme | &1])
+            |> Enum.sort_by(& &1.name)
 
-      updated =
-        themes
-        |> Enum.reject(&(&1 && &1.name == name))
-        |> Kernel.++([theme])
-        |> Enum.reject(&is_nil/1)
-        |> Enum.sort_by(& &1.name)
-
-      persist_and_return(
-        put_themes_config(config, %{default: default_theme(), installed: updated}),
-        theme
-      )
-    else
-      _ -> {:error, :invalid_theme}
+          save_themes(config, updated, default_theme(config), {:ok, theme})
+        end)
     end
   end
 
   @spec delete_theme(binary()) :: :ok | {:error, :not_found}
   def delete_theme(name) when is_binary(name) do
-    normalized_name = String.trim(name)
-    config = current_instance_config()
-    themes = installed_themes()
-    updated = Enum.reject(themes, &(&1.name == normalized_name))
+    name = String.trim(name)
 
-    if length(updated) == length(themes) do
-      {:error, :not_found}
-    else
-      default =
-        case default_theme() do
-          ^normalized_name -> nil
-          current -> current
-        end
+    modify(fn config ->
+      themes = installed_themes(config)
+      updated = Enum.reject(themes, &(&1.name == name))
 
-      new_config = put_themes_config(config, %{default: default, installed: updated})
-
-      case patch(new_config |> bump_asset_version() |> Map.take([:themes, :asset_version])) do
-        :ok -> :ok
-        {:error, reason} -> {:error, reason}
+      if updated == themes do
+        {:error, :not_found}
+      else
+        default = default_theme(config)
+        save_themes(config, updated, if(default != name, do: default), :ok)
       end
-    end
+    end)
   end
 
   @spec set_default_theme(binary()) :: :ok | {:error, :invalid_theme}
   def set_default_theme(name) when is_binary(name) do
-    normalized_name = String.trim(name)
+    case String.trim(name) do
+      "" ->
+        {:error, :invalid_theme}
 
-    if normalized_name == "" do
-      {:error, :invalid_theme}
-    else
-      config = current_instance_config()
-      themes = config |> Map.get(:themes, %{}) |> Map.get(:installed, [])
-      new_config = put_themes_config(config, %{default: normalized_name, installed: themes})
-
-      case patch(new_config |> bump_asset_version() |> Map.take([:themes, :asset_version])) do
-        :ok -> :ok
-        {:error, reason} -> {:error, reason}
-      end
+      name ->
+        modify(fn config ->
+          save_themes(config, get_in(config, [:themes, :installed]) || [], name, :ok)
+        end)
     end
+  end
+
+  defp save_themes(config, installed, default, result) do
+    next = put_themes_config(config, %{default: default, installed: installed})
+    {:ok, bump_asset_version(next), result}
   end
 
   @spec current_asset_version() :: binary() | nil
@@ -338,13 +333,6 @@ defmodule Eirinchan.Settings do
   end
 
   defp normalize_theme_definition(_attrs), do: nil
-
-  defp persist_and_return(new_config, result) do
-    case patch(new_config |> bump_asset_version() |> Map.take([:themes, :asset_version])) do
-      :ok -> {:ok, result}
-      {:error, reason} -> {:error, reason}
-    end
-  end
 
   defp preserve_hidden_instance_state(overrides, current) do
     overrides

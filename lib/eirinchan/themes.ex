@@ -88,17 +88,19 @@ defmodule Eirinchan.Themes do
 
       theme ->
         settings = ThemeRegistry.normalize_settings(theme, params)
-        previous = installed_theme_settings_map()
-        updated = Map.put(previous, theme.name, settings)
 
         with :ok <- validate_settings(theme, settings),
-             :ok <- persist_installed_theme_settings(updated) do
+             {:ok, previous} <-
+               change_installed(fn modules ->
+                 {:ok, Map.put(modules, theme.name, settings),
+                  {:ok, Map.fetch(modules, theme.name)}}
+               end) do
           case maybe_install_side_effect(theme.name, params) do
             :ok ->
               {:ok, theme |> Map.put(:settings, settings) |> Map.put(:installed, true)}
 
             error ->
-              rollback_theme_settings(previous)
+              rollback_theme_settings(theme.name, settings, previous)
               error
           end
         end
@@ -113,13 +115,13 @@ defmodule Eirinchan.Themes do
         {:error, :always_enabled}
 
       true ->
-        modules = installed_theme_settings_map()
-
-        if Map.has_key?(modules, normalized) do
-          persist_installed_theme_settings(Map.delete(modules, normalized))
-        else
-          {:error, :not_found}
-        end
+        change_installed(fn modules ->
+          if Map.has_key?(modules, normalized) do
+            {:ok, Map.delete(modules, normalized), :ok}
+          else
+            {:error, :not_found}
+          end
+        end)
     end
   end
 
@@ -167,11 +169,8 @@ defmodule Eirinchan.Themes do
     |> normalize_installed_settings()
   end
 
-  defp stored_theme_settings_map do
-    current = Settings.current_instance_config()
-
-    template_themes =
-      Map.get(current, :template_themes) || Map.get(current, "template_themes") || %{}
+  defp stored_theme_settings_map(current \\ Settings.current_instance_config()) do
+    template_themes = template_settings(current)
 
     installed = Map.get(template_themes, :installed) || Map.get(template_themes, "installed")
 
@@ -231,27 +230,38 @@ defmodule Eirinchan.Themes do
     end)
   end
 
-  defp persist_installed_theme_settings(modules) do
-    config = Settings.current_instance_config()
-
-    template_themes =
-      config
-      |> Map.get(:template_themes)
-      |> case do
-        value when is_map(value) -> value
-        _ -> %{}
-      end
-      |> Map.put(:installed, modules)
-
-    case Settings.patch(%{template_themes: template_themes}) do
-      :ok -> :ok
-      {:error, reason} -> {:error, reason}
+  defp template_settings(config) do
+    case config[:template_themes] || config["template_themes"] do
+      themes when is_map(themes) -> themes
+      _ -> %{}
     end
   end
 
-  defp rollback_theme_settings(previous) do
-    _ = persist_installed_theme_settings(previous)
-    :ok
+  defp change_installed(fun) do
+    Settings.modify(fn config ->
+      modules = config |> stored_theme_settings_map() |> normalize_installed_settings()
+
+      with {:ok, updated, result} <- fun.(modules) do
+        themes = template_settings(config)
+        {:ok, Map.put(config, :template_themes, Map.put(themes, :installed, updated)), result}
+      end
+    end)
+  end
+
+  defp rollback_theme_settings(name, failed, previous) do
+    change_installed(fn modules ->
+      if Map.get(modules, name) == failed do
+        updated =
+          case previous do
+            {:ok, settings} -> Map.put(modules, name, settings)
+            :error -> Map.delete(modules, name)
+          end
+
+        {:ok, updated, :ok}
+      else
+        {:error, :stale}
+      end
+    end)
   end
 
   defp theme_settings_for(%{name: "recent"} = theme, stored),
