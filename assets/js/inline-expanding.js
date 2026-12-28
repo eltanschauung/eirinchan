@@ -48,12 +48,22 @@
     return link.querySelector("img.full-image");
   }
 
+  function smoothEnlargeEnabled() {
+    var checkbox = document.querySelector("#smoothImageEnlarge input");
+    if (checkbox) return checkbox.checked;
+    try {
+      return window.localStorage.getItem("smoothImageEnlarge") !== "false";
+    } catch (_error) {
+      return true;
+    }
+  }
+
   function showImage(thumbnail, image) {
     var start = thumbnail.getBoundingClientRect();
     thumbnail.style.display = "none";
     image.style.display = "";
 
-    if (!image.animate || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+    if (!image.animate || !smoothEnlargeEnabled() || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
       return;
     }
 

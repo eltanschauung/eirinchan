@@ -61,3 +61,21 @@ test("image hover binds only to inline-expandable thumbnails", async () => {
 
   window.close();
 });
+
+test("smooth enlargement defaults on below the hover group and saves changes", async t => {
+  const {window} = new JSDOM("<body></body>", {runScripts: "outside-only", url: "https://example.test/"});
+  t.after(() => window.close());
+  window.eval(jquerySource);
+  window.Options = {
+    get_tab: () => true,
+    extend_tab: (_, html) => window.document.body.insertAdjacentHTML("beforeend", html)
+  };
+  window.eval(imageHoverSource);
+  await new Promise(resolve => window.jQuery(() => resolve()));
+  const label = window.document.querySelector("#imageHover").closest("fieldset").nextElementSibling;
+  assert.equal(label.textContent.trim(), "Smooth image enlarge");
+  const checkbox = label.querySelector("input");
+  assert.equal(checkbox.checked, true);
+  checkbox.click();
+  assert.equal(window.localStorage.getItem("smoothImageEnlarge"), "false");
+});
