@@ -128,7 +128,7 @@ defmodule EirinchanWeb.LegacyModController do
            Posts.moderate_delete_posts_by_ip(board, post.ip_subnet,
              config: board_config(board, conn)
            ) do
-      ModerationAudit.log(conn, "Deleted posts by IP #{display_ip_for_log(post.ip_subnet)} (#{result.count} deleted, #{result.skipped_count} skipped)",
+      ModerationAudit.log(conn, "Deleted posts by IP #{display_ip_for_log(post.ip_subnet)} (#{ModerationAudit.deletion_summary(result)})",
         moderator: moderator,
         board: board
       )
@@ -156,7 +156,7 @@ defmodule EirinchanWeb.LegacyModController do
            ) do
       ModerationAudit.log(
         conn,
-        "Deleted posts across boards by IP #{display_ip_for_log(post.ip_subnet)} (#{result.count} deleted, #{result.skipped_count} skipped)",
+        "Deleted posts across boards by IP #{display_ip_for_log(post.ip_subnet)} (#{ModerationAudit.deletion_summary(result)})",
         moderator: moderator,
         board: board
       )

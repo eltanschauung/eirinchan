@@ -115,7 +115,7 @@ defmodule EirinchanWeb.IpManagementController do
                config_by_board: config_map(&1, conn)
              )
            ) do
-      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{result.count} deleted, #{result.skipped_count} skipped)",
+      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{ModerationAudit.deletion_summary(result)})",
         subject_ip: decoded_ip
       )
       json(conn, %{data: result})
@@ -134,7 +134,7 @@ defmodule EirinchanWeb.IpManagementController do
            Posts.moderate_delete_posts_by_ip(board, decoded_ip,
              config: board_config(board, conn)
            ) do
-      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{result.count} deleted, #{result.skipped_count} skipped)",
+      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{ModerationAudit.deletion_summary(result)})",
         board: board,
         subject_ip: decoded_ip
       )

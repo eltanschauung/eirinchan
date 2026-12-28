@@ -1,7 +1,6 @@
 defmodule Eirinchan.Posts.Moderation do
   @moduledoc false
 
-
   import Ecto.Query, only: [from: 2]
 
   alias Eirinchan.Build
@@ -106,23 +105,43 @@ defmodule Eirinchan.Posts.Moderation do
       end
 
     boards_by_id = Map.new(boards, &{&1.id, &1})
-    {deleted, skipped} =
-      Enum.split_with(posts, fn selected ->
+    outcomes =
+      # Perform deletions in query order, before grouping. Removing a parent
+      # first would cascade into selected replies and obscure their outcomes.
+      posts
+      |> Enum.map(fn selected ->
         board = Map.fetch!(boards_by_id, selected.board_id)
         config = config_by_board[board.id] || opts[:config] || Config.compose()
 
-        result = Eirinchan.MediaMutation.with_thread(selected.thread_id || selected.id, fn ->
-          with {:ok, current} <- Posts.get_post_by_internal_id(board, selected.id, repo: repo),
-               true <- current.thread_id == selected.thread_id and current.ip_subnet == normalized_ip do
-            delete_selected(board, current, repo, config)
+        result =
+          Eirinchan.MediaMutation.with_thread(selected.thread_id || selected.id, fn ->
+            with {:ok, current} <- Posts.get_post_by_internal_id(board, selected.id, repo: repo),
+                 true <- current.thread_id == selected.thread_id and
+                           current.ip_subnet == normalized_ip do
+              delete_selected(board, current, repo, config)
+            end
+          end)
+
+        outcome =
+          case result do
+            {:ok, _} -> :deleted
+            {:error, :not_found} -> :missing
+            {:error, :stale_media} -> :skipped
+            false -> :skipped
+            _ -> :failed
           end
-        end)
-        match?({:ok, _}, result)
+
+        {outcome, selected}
       end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    deleted = Map.get(outcomes, :deleted, [])
 
     {:ok,
      %{
-       skipped_count: length(skipped),
+       skipped_count: length(Map.get(outcomes, :skipped, [])),
+       missing_count: length(Map.get(outcomes, :missing, [])),
+       failed_count: length(Map.get(outcomes, :failed, [])),
        deleted_post_ids: Enum.map(deleted, & &1.id),
        deleted_threads: deleted |> Enum.filter(&is_nil(&1.thread_id)) |> Enum.map(& &1.id),
        count: length(deleted),

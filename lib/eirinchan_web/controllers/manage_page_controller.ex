@@ -1933,13 +1933,13 @@ defmodule EirinchanWeb.ManagePageController do
                config_by_board: config_map(&1, EirinchanWeb.RequestMeta.request_host(conn))
              )
            ) do
-      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{result.count} deleted, #{result.skipped_count} skipped)",
+      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{ModerationAudit.deletion_summary(result)})",
         subject_ip: decoded_ip,
         moderator: moderator
       )
 
       conn
-      |> put_flash(:info, "Posts deleted for IP.")
+      |> put_flash(:info, "Posts deleted for IP. #{ModerationAudit.deletion_summary(result)}")
       |> redirect(to: "/manage/ip/#{IpCrypt.cloak_ip(decoded_ip)}/browser")
     else
       {:error, :unauthorized} ->
@@ -1962,14 +1962,14 @@ defmodule EirinchanWeb.ManagePageController do
            Eirinchan.Posts.moderate_delete_posts_by_ip(board, decoded_ip,
              config: effective_board_config(board, EirinchanWeb.RequestMeta.request_host(conn))
            ) do
-      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{result.count} deleted, #{result.skipped_count} skipped)",
+      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{ModerationAudit.deletion_summary(result)})",
         subject_ip: decoded_ip,
         moderator: moderator,
         board: board
       )
 
       conn
-      |> put_flash(:info, "Posts deleted for IP.")
+      |> put_flash(:info, "Posts deleted for IP. #{ModerationAudit.deletion_summary(result)}")
       |> redirect(to: "/manage/boards/#{board.uri}/ip/#{IpCrypt.cloak_ip(decoded_ip)}/browser")
     else
       {:error, :unauthorized} ->
