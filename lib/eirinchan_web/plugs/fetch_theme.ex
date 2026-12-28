@@ -63,6 +63,7 @@ defmodule EirinchanWeb.Plugs.FetchTheme do
     theme_options = if forced_theme_identifier, do: [], else: [device | registry.public]
 
     conn
+    |> put_private(:theme_board_record, defaults_board)
     |> assign(:theme_name, theme.name)
     |> assign(:theme_label, theme.label)
     |> assign(:theme_stylesheet, theme.stylesheet)
