@@ -15,6 +15,12 @@ defmodule EirinchanWeb.FragmentCacheTest do
     :ok
   end
 
+  test "the transient render is only returned to the caller computing a miss" do
+    assert {:digest, :html} = FragmentCache.fetch_with_result(:page, fn -> {:digest, :html} end)
+    assert {:digest, nil} = FragmentCache.fetch_with_result(:page, fn -> flunk("cache miss") end)
+    assert [{:page, _, :digest}] = :ets.lookup(FragmentCache, :page)
+  end
+
   test "fetch_or_store caches values" do
     assert FragmentCache.fetch_or_store(:alpha, fn -> "one" end) == "one"
     assert FragmentCache.fetch_or_store(:alpha, fn -> "two" end) == "one"

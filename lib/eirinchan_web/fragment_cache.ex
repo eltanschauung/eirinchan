@@ -21,6 +21,13 @@ defmodule EirinchanWeb.FragmentCache do
   end
 
   def fetch_or_store(key, fun) when is_function(fun, 0) do
+    {value, _} = fetch_with_result(key, fn -> {fun.(), nil} end)
+    value
+  end
+
+  # Return request-local work to the caller on a miss. Only the first
+  # element crosses the process boundary or enters the shared cache.
+  def fetch_with_result(key, fun) when is_function(fun, 0) do
     fetch_or_store(key, fun, @retry_attempts)
   end
 
@@ -119,7 +126,7 @@ defmodule EirinchanWeb.FragmentCache do
     ensure_table()
 
     case lookup_fresh(key) do
-      {:ok, {:hit, value}} -> value
+      {:ok, {:hit, value}} -> {value, nil}
       {:ok, :miss} -> store_computed(key, fun, attempts_left)
       :retry -> fetch_or_store(key, fun, attempts_left - 1)
     end
@@ -130,7 +137,7 @@ defmodule EirinchanWeb.FragmentCache do
 
     case lookup_fresh_unsafe(key) do
       {:hit, value} ->
-        value
+        {value, nil}
 
       :miss ->
         store_computed(key, fun, 0)
@@ -139,9 +146,9 @@ defmodule EirinchanWeb.FragmentCache do
 
   defp store_computed(key, fun, attempts_left) do
     generation = owner_call({:generation, key_namespace(key)}, attempts_left)
-    value = fun.()
+    {value, _} = result = fun.()
     :ok = owner_call({:store_if_current, key, value, generation}, attempts_left)
-    value
+    result
   end
 
   defp lookup_fresh(key) do

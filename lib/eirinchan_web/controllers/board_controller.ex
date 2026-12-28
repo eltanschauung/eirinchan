@@ -302,8 +302,8 @@ defmodule EirinchanWeb.BoardController do
               head_meta_opts: [board_name: board.uri]
             )
 
-        fragment_md5 =
-          PublicControllerHelpers.render_fragment_md5(
+        {fragment_md5, render_assigns} =
+          EirinchanWeb.FragmentHash.prepare_posts(
             EirinchanWeb.BoardHTML,
             :index_fragment,
             render_assigns,

@@ -7,5 +7,10 @@ defmodule EirinchanWeb.ThreadHTML do
   def captcha_enabled?(config, browser_challenge? \\ false),
     do: browser_challenge? or Posts.captcha_required?(config, false)
 
+  def quote_links(%{summary: summary, board: board, config: config}) do
+    posts = [summary.thread | summary.replies]
+    PostView.quote_links(posts, board, config)
+  end
+
   embed_templates "thread_html/*"
 end

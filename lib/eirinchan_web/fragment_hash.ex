@@ -15,6 +15,27 @@ defmodule EirinchanWeb.FragmentHash do
     end
   end
 
+  def prepare_posts(view, template, assigns, key) do
+    {digest, prepared} =
+      EirinchanWeb.FragmentCache.fetch_with_result(key, fn ->
+        context = Map.new(assigns)
+        assigns = Keyword.put(assigns, :quote_links, view.quote_links(context))
+        posts = view.post_list(Map.new(assigns)) |> Phoenix.HTML.Safe.to_iodata()
+        prepared = Keyword.put(assigns, :rendered_posts, {:safe, posts})
+        {render_md5(view, template, prepared), prepared}
+      end)
+
+    {digest, prepared || assigns}
+  end
+
+  # Resolve ownership after computing the shared digest. Personalized
+  # markers need a fresh render, even on a cold cache.
+  def render_posts(assigns, render) do
+    if assigns[:rendered_posts] && !(assigns.show_yous && MapSet.size(assigns.own_post_ids) > 0),
+      do: assigns.rendered_posts,
+      else: render.(assigns)
+  end
+
   def term_digest(value) do
     value
     |> stable_term()

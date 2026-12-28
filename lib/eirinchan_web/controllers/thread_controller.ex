@@ -123,8 +123,8 @@ defmodule EirinchanWeb.ThreadController do
           render_assigns =
             Keyword.put(render_assigns, :post_fragment_context, post_fragment_context)
 
-          fragment_md5 =
-            PublicControllerHelpers.render_fragment_md5(
+          {fragment_md5, render_assigns} =
+            EirinchanWeb.FragmentHash.prepare_posts(
               EirinchanWeb.ThreadHTML,
               :thread_fragment,
               render_assigns,
