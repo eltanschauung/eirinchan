@@ -11,6 +11,7 @@ defmodule Eirinchan.SpoilerBarrierRepo do
   def all(query), do: Repo.all(query)
   def insert_all(table, rows, opts), do: Repo.insert_all(table, rows, opts)
   def delete_all(query), do: Repo.delete_all(query)
+  def update_all(query, changes), do: Repo.update_all(query, changes)
   def update(changeset), do: Repo.update(changeset)
   def transaction(fun), do: Repo.transaction(fun)
   def rollback(reason), do: Repo.rollback(reason)

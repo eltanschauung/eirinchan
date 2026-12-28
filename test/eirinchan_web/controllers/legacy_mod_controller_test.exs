@@ -112,6 +112,7 @@ defmodule EirinchanWeb.LegacyModControllerTest do
       set: [ip_subnet: "198.51.100.161"]
     )
 
+    {:ok, _} = Reports.create_report(board, %{post_id: thread.public_id, reason: "Spam"})
     conn = login_moderator(conn, moderator)
 
     conn =
@@ -122,6 +123,7 @@ defmodule EirinchanWeb.LegacyModControllerTest do
 
     assert redirected_to(conn) == "/#{board.uri}"
 
+    assert Reports.list_reports(board) == []
     [ban] = Eirinchan.Bans.list_bans()
     assert ban.board_id == nil
     assert ban.ip_subnet == "198.51.100.0/24"

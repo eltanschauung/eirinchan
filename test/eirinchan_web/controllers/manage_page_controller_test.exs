@@ -1789,6 +1789,9 @@ defmodule EirinchanWeb.ManagePageControllerTest do
     assert page =~ ~s(id="ban-board-#{other_board.uri}")
     refute page =~ "Expires At"
 
+    {:ok, _} =
+      Eirinchan.Reports.create_report(board, %{post_id: thread.public_id, reason: "Spam"})
+
     create_conn =
       conn
       |> recycle()
@@ -1802,6 +1805,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
 
     assert redirected_to(create_conn) == "/#{board.uri}/res/#{PublicIds.public_id(thread)}.html"
 
+    assert Eirinchan.Reports.list_reports(board) == []
     [ban] = Eirinchan.Bans.list_bans(board_id: board.id)
     assert ban.ip_subnet == "198.51.100.0/24"
     assert DateTime.diff(ban.expires_at, DateTime.utc_now(), :second) in 3598..3602

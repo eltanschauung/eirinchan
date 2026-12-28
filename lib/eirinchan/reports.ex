@@ -97,6 +97,22 @@ defmodule Eirinchan.Reports do
     end
   end
 
+  # Use the resolved row, never the public number from a route. Call within
+  # the moderation transaction, before rebuilding pages or removing files.
+  def dismiss_moderated_post(%Post{} = post, repo) do
+    dismiss_reports_for_post(%BoardRecord{id: post.board_id}, post.id, repo: repo)
+  end
+
+  def transfer_reply_reports(%Post{} = thread, target_board, repo) do
+    repo.update_all(
+      from(r in Report,
+        where: r.board_id == ^thread.board_id and r.thread_id == ^thread.id,
+        where: r.post_id != ^thread.id and is_nil(r.dismissed_at)
+      ),
+      set: [board_id: target_board.id]
+    )
+  end
+
   @spec dismiss_reports_for_post(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, non_neg_integer()}
   def dismiss_reports_for_post(%BoardRecord{} = board, post_id, opts \\ []) do
