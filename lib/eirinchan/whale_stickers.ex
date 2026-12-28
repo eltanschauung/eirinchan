@@ -35,8 +35,7 @@ defmodule Eirinchan.WhaleStickers do
          true <- is_list(decoded),
          normalized <- normalize_entries(decoded, nil),
          false <- is_nil(normalized),
-         config <- Map.put(Settings.current_instance_config(), :whalestickers, normalized),
-         :ok <- Settings.persist_instance_config(config) do
+         :ok <- Settings.patch(%{whalestickers: normalized}) do
       {:ok, normalized}
     else
       {:error, %Jason.DecodeError{}} -> {:error, :invalid_json}

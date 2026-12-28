@@ -243,7 +243,7 @@ defmodule Eirinchan.Themes do
       end
       |> Map.put(:installed, modules)
 
-    case Settings.persist_instance_config(Map.put(config, :template_themes, template_themes)) do
+    case Settings.patch(%{template_themes: template_themes}) do
       :ok -> :ok
       {:error, reason} -> {:error, reason}
     end

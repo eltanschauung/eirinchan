@@ -60,13 +60,7 @@ defmodule Eirinchan.DNSBLConfig do
   end
 
   defp persist(entries, exceptions) do
-    config = Settings.current_instance_config()
-
-    Settings.persist_instance_config(
-      config
-      |> Map.put(:dnsbl, entries)
-      |> Map.put(:dnsbl_exceptions, exceptions)
-    )
+    Settings.patch(%{dnsbl: entries, dnsbl_exceptions: exceptions})
   end
 
   defp normalize_entry(entry) when is_binary(entry) do

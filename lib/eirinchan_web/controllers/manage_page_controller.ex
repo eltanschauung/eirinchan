@@ -748,9 +748,9 @@ defmodule EirinchanWeb.ManagePageController do
     end
   end
 
-  def update_config(conn, %{"config_json" => config_json}) do
+  def update_config(conn, %{"config_json" => config_json} = params) do
     with {:ok, moderator} <- ensure_admin(conn),
-         {:ok, _config} <- Settings.update_instance_config_from_json(config_json) do
+         {:ok, _config} <- Settings.update_instance_config_from_json(config_json, params["revision"]) do
       ModerationAudit.log(conn, "Updated instance configuration", moderator: moderator)
 
       conn
@@ -762,6 +762,9 @@ defmodule EirinchanWeb.ManagePageController do
 
       {:error, :forbidden} ->
         render_config_error(conn, "Administrator access required.")
+
+      {:error, :stale} ->
+        render_config_error(conn, "Settings changed. Reload before editing again.", :conflict, config_json)
 
       {:error, :invalid_json} ->
         render_config_error(
@@ -2838,7 +2841,7 @@ defmodule EirinchanWeb.ManagePageController do
       |> Map.put(:news_blotter_limit, limit)
       |> Map.put(:news_blotter_button_label, button_label)
 
-    case Settings.persist_instance_config(updated) do
+    case Settings.patch(Map.take(updated, [:news_blotter_entries, :news_blotter_limit, :news_blotter_button_label])) do
       :ok -> {:ok, updated}
       {:error, _reason} -> {:error, :invalid_config}
     end
@@ -2930,7 +2933,7 @@ defmodule EirinchanWeb.ManagePageController do
 
     updated = Map.put(config, :global_message, if(body == "", do: false, else: body))
 
-    case Settings.persist_instance_config(updated) do
+    case Settings.patch(Map.take(updated, [:global_message])) do
       :ok -> {:ok, updated}
       {:error, _reason} -> {:error, :invalid_config}
     end
@@ -3053,6 +3056,7 @@ defmodule EirinchanWeb.ManagePageController do
     |> render(:config,
       moderator: conn.assigns[:current_moderator],
       config_json: config_json,
+      revision: conn.params["revision"],
       error: message
     )
   end

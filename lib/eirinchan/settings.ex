@@ -113,12 +113,29 @@ defmodule Eirinchan.Settings do
     end
   end
 
-  @spec update_instance_config_from_json(binary()) :: {:ok, map()} | {:error, :invalid_json}
-  def update_instance_config_from_json(raw_json) when is_binary(raw_json) do
+  def revision(json), do: :crypto.hash(:sha256, json || "{}") |> Base.url_encode64()
+
+  defp exclusive(fun) do
+    :global.trans({{__MODULE__, config_path()}, self()}, fun, [node()])
+  end
+
+  def patch(changes) when is_map(changes) do
+    exclusive(fn ->
+      case persisted_instance_config_uncached() do
+        nil ->
+          if File.exists?(config_path()), do: {:error, :invalid_json}, else: write_config(changes)
+
+        current ->
+          write_config(Map.merge(current, changes))
+      end
+    end)
+  end
+
+  def update_instance_config_from_json(raw_json, expected \\ nil) when is_binary(raw_json) do
     with {:ok, decoded} <- Jason.decode(raw_json),
          true <- is_map(decoded),
          normalized <- Config.normalize_override_keys(decoded),
-         :ok <- persist_instance_config_raw_json(raw_json) do
+         :ok <- persist_instance_config_raw_json(raw_json, expected) do
       {:ok, normalized}
     else
       {:error, %Jason.DecodeError{}} -> {:error, :invalid_json}
@@ -128,12 +145,15 @@ defmodule Eirinchan.Settings do
   end
 
   @spec persist_instance_config(map()) :: :ok | {:error, term()}
-  def persist_instance_config(overrides) when is_map(overrides) do
+  def persist_instance_config(overrides) when is_map(overrides),
+    do: exclusive(fn -> write_config(overrides) end)
+
+  defp write_config(overrides) do
     path = config_path()
 
     overrides =
       overrides
-      |> preserve_hidden_instance_state(current_instance_config())
+      |> preserve_hidden_instance_state(persisted_instance_config_uncached() || %{})
 
     path
     |> Path.dirname()
@@ -149,15 +169,25 @@ defmodule Eirinchan.Settings do
     end)
   end
 
-  @spec persist_instance_config_raw_json(binary()) :: :ok | {:error, term()}
-  def persist_instance_config_raw_json(raw_json) when is_binary(raw_json) do
+  def persist_instance_config_raw_json(raw_json, expected \\ nil) when is_binary(raw_json) do
+    exclusive(fn ->
+      if expected &&
+           expected != revision(raw_instance_config_json_uncached() || encode_for_edit(%{})) do
+        {:error, :stale}
+      else
+        write_raw(raw_json)
+      end
+    end)
+  end
+
+  defp write_raw(raw_json) do
     path = config_path()
     decoded = Jason.decode!(raw_json)
 
     processed =
       decoded
       |> Config.normalize_override_keys()
-      |> preserve_hidden_instance_state(current_instance_config())
+      |> preserve_hidden_instance_state(persisted_instance_config_uncached() || %{})
       |> stringify_keys()
 
     persisted_json =
@@ -246,7 +276,7 @@ defmodule Eirinchan.Settings do
 
       new_config = put_themes_config(config, %{default: default, installed: updated})
 
-      case persist_instance_config(new_config |> bump_asset_version()) do
+      case patch(new_config |> bump_asset_version() |> Map.take([:themes, :asset_version])) do
         :ok -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -264,7 +294,7 @@ defmodule Eirinchan.Settings do
       themes = config |> Map.get(:themes, %{}) |> Map.get(:installed, [])
       new_config = put_themes_config(config, %{default: normalized_name, installed: themes})
 
-      case persist_instance_config(new_config |> bump_asset_version()) do
+      case patch(new_config |> bump_asset_version() |> Map.take([:themes, :asset_version])) do
         :ok -> :ok
         {:error, reason} -> {:error, reason}
       end
@@ -310,7 +340,7 @@ defmodule Eirinchan.Settings do
   defp normalize_theme_definition(_attrs), do: nil
 
   defp persist_and_return(new_config, result) do
-    case persist_instance_config(new_config |> bump_asset_version()) do
+    case patch(new_config |> bump_asset_version() |> Map.take([:themes, :asset_version])) do
       :ok -> {:ok, result}
       {:error, reason} -> {:error, reason}
     end
