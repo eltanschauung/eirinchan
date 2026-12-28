@@ -44,7 +44,7 @@ defmodule Eirinchan.Build do
   @spec rebuild_after_delete(BoardRecord.t(), tuple(), keyword()) :: :ok | {:error, term()}
   def rebuild_after_delete(%BoardRecord{} = board, {:thread, thread}, opts) do
     config = Keyword.fetch!(opts, :config)
-    repo = Keyword.get(opts, :repo)
+    repo = Keyword.get(opts, :repo) || Repo
 
     remove_thread_outputs(board, thread, config)
     dispatch(board, :indexes, config: config, repo: repo)
@@ -96,40 +96,44 @@ defmodule Eirinchan.Build do
     config = Keyword.fetch!(opts, :config)
     thread_builder = Keyword.get(opts, :thread_builder, &build_thread/3)
     index_builder = Keyword.get(opts, :index_builder, &build_indexes/2)
-    jobs = BuildQueue.list_pending(repo: repo, board_id: board && board.id)
+    queue = [repo: repo, config: config, board_id: board && board.id]
 
-    Enum.reduce(jobs, %{processed: 0, failed: 0}, fn job, acc ->
-      if board && job.board_id != board.id do
-        acc
-      else
-        current_board =
-          board ||
-            (repo || Eirinchan.Repo).get(Eirinchan.Boards.BoardRecord, job.board_id)
+    BuildQueue.list_pending(queue)
+    |> Enum.reduce(%{processed: 0, failed: 0}, fn job, acc ->
+      case BuildQueue.mark_running(job, queue) do
+        {:ok, running} ->
+          result =
+            try do
+              current = board || repo.get(BoardRecord, job.board_id)
 
-        {:ok, running_job} = BuildQueue.mark_running(job, repo: repo)
+              case running.kind do
+                "thread" ->
+                  thread_builder.(current, running.thread_id, config: config, repo: repo)
 
-        result =
-          case running_job.kind do
-            "thread" ->
-              thread_builder.(current_board, running_job.thread_id, config: config, repo: repo)
+                "indexes" ->
+                  index_builder.(current, config: config, repo: repo)
+              end
+            rescue
+              error -> {:error, error.__struct__}
+            catch
+              kind, _ -> {:error, kind}
+            end
 
-            "indexes" ->
-              index_builder.(current_board, config: config, repo: repo)
+          if result == :ok or match?({:ok, _}, result) do
+            case BuildQueue.mark_done(running, queue) do
+              {:ok, _} -> %{acc | processed: acc.processed + 1}
+              _ -> %{acc | failed: acc.failed + 1}
+            end
+          else
+            BuildQueue.mark_failed(running, result, queue)
+            %{acc | failed: acc.failed + 1}
           end
 
-        case result do
-          :ok ->
-            _ = BuildQueue.mark_done(running_job, repo: repo)
-            %{acc | processed: acc.processed + 1}
+        {:error, :already_claimed} ->
+          acc
 
-          {:ok, _value} ->
-            _ = BuildQueue.mark_done(running_job, repo: repo)
-            %{acc | processed: acc.processed + 1}
-
-          error ->
-            _ = BuildQueue.mark_failed(running_job, error, repo: repo, config: config)
-            %{acc | failed: acc.failed + 1}
-        end
+        _ ->
+          %{acc | failed: acc.failed + 1}
       end
     end)
   end
@@ -309,7 +313,7 @@ defmodule Eirinchan.Build do
 
   defp dispatch(board, {:thread_and_indexes, thread_id}, opts) do
     config = Keyword.fetch!(opts, :config)
-    repo = Keyword.get(opts, :repo)
+    repo = Keyword.get(opts, :repo) || Repo
 
     case config.generation_strategy do
       "defer" ->
@@ -333,7 +337,7 @@ defmodule Eirinchan.Build do
 
   defp dispatch(board, :indexes, opts) do
     config = Keyword.fetch!(opts, :config)
-    repo = Keyword.get(opts, :repo)
+    repo = Keyword.get(opts, :repo) || Repo
 
     case config.generation_strategy do
       "defer" ->

@@ -43,8 +43,17 @@ defmodule Eirinchan.BuildQueueDriverTest do
 
   test "filesystem queue persists attempts and archives terminal failures" do
     board = board_fixture()
-    root = Path.join(System.tmp_dir!(), "eirinchan-queue-retries-#{System.unique_integer([:positive])}")
-    config = %{queue: %{enabled: "fs", path: root, max_attempts: 2}, lock: %{enabled: "fs", path: root <> "-locks"}}
+
+    root =
+      Path.join(
+        System.tmp_dir!(),
+        "eirinchan-queue-retries-#{System.unique_integer([:positive])}"
+      )
+
+    config = %{
+      queue: %{enabled: "fs", path: root, max_attempts: 2},
+      lock: %{enabled: "fs", path: root <> "-locks"}
+    }
 
     on_exit(fn ->
       _ = File.rm_rf(root)
@@ -66,8 +75,15 @@ defmodule Eirinchan.BuildQueueDriverTest do
   end
 
   test "filesystem queue rejects driver metadata outside its configured root" do
-    root = Path.join(System.tmp_dir!(), "eirinchan-queue-root-#{System.unique_integer([:positive])}")
-    outside = Path.join(System.tmp_dir!(), "eirinchan-queue-outside-#{System.unique_integer([:positive])}.json")
+    root =
+      Path.join(System.tmp_dir!(), "eirinchan-queue-root-#{System.unique_integer([:positive])}")
+
+    outside =
+      Path.join(
+        System.tmp_dir!(),
+        "eirinchan-queue-outside-#{System.unique_integer([:positive])}.json"
+      )
+
     config = %{queue: %{enabled: "fs", path: root}, lock: %{enabled: "none"}}
     File.write!(outside, "do not remove")
 
@@ -102,7 +118,7 @@ defmodule Eirinchan.BuildQueueDriverTest do
     assert {:ok, _job} = BuildQueue.enqueue_indexes(board)
 
     pending =
-      Repo.all(from job in Job, where: job.board_id == ^board.id and job.status == "pending")
+      Repo.all(from(job in Job, where: job.board_id == ^board.id and job.status == "pending"))
 
     assert Enum.count(pending, &(&1.kind == "thread" and &1.thread_id == 123)) == 1
     assert Enum.count(pending, &(&1.kind == "indexes")) == 1
@@ -124,5 +140,48 @@ defmodule Eirinchan.BuildQueueDriverTest do
     assert failed.attempts == 2
     assert failed.finished_at
     assert BuildQueue.list_pending(board_id: board.id) == []
+  end
+
+  test "a running build retains new requests and exceptions release the claim" do
+    board = board_fixture()
+    c = Eirinchan.Runtime.Config.compose()
+    opts = [board: board, config: c]
+    {:ok, _} = BuildQueue.enqueue_indexes(board)
+
+    assert %{processed: 1} =
+             Eirinchan.Build.process_pending(
+               [
+                 index_builder: fn _, _ ->
+                   {:ok, _} = BuildQueue.enqueue_indexes(board)
+                   :ok
+                 end
+               ] ++ opts
+             )
+
+    assert [_] = BuildQueue.list_pending()
+
+    assert %{failed: 1} =
+             Eirinchan.Build.process_pending(
+               [index_builder: fn _, _ -> raise "failed" end] ++ opts
+             )
+
+    assert [%{attempts: 1}] = BuildQueue.list_pending()
+  end
+
+  test "a filesystem drain uses the same driver throughout" do
+    root = Path.join(System.tmp_dir!(), "queue-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(root) end)
+    b = board_fixture()
+    c = %{queue: %{enabled: "fs", path: root}}
+    {:ok, _} = BuildQueue.enqueue_indexes(b, config: c)
+
+    assert %{processed: 1} =
+             Eirinchan.Build.process_pending(
+               board: b,
+               config: c,
+               index_builder: fn _, _ -> :ok end
+             )
+
+    assert [] = BuildQueue.list_pending(config: c)
   end
 end
