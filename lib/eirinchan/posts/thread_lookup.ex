@@ -180,8 +180,8 @@ defmodule Eirinchan.Posts.ThreadLookup do
 
   defp thread_view_cache_key(thread, stats, last_posts, config) do
     {
-      :thread_view,
-      thread.id,
+      {:thread_data, thread.id},
+      :view,
       last_posts,
       config.noko50_min,
       config.noko50_count,

@@ -607,4 +607,16 @@ defmodule Eirinchan.BuildTest do
     assert job.attempts == 1
     assert job.last_error =~ "render_failed"
   end
+
+  test "publication keeps unrelated data hot and expires changed thread data" do
+    board = board_fixture()
+    thread = thread_fixture(board)
+    cache = EirinchanWeb.FragmentCache
+    key = {{:thread_data, thread.id}, :fixture}
+    cache.fetch_or_store(key, fn -> :old end)
+    cache.fetch_or_store({:unrelated, :fixture}, fn -> :old end)
+    reply_fixture(board, thread)
+    assert cache.fetch_or_store(key, fn -> :new end) == :new
+    assert cache.fetch_or_store({:unrelated, :fixture}, fn -> :new end) == :old
+  end
 end

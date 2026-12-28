@@ -1372,8 +1372,8 @@ defmodule Eirinchan.Posts do
 
   defp thread_summary_cache_key(thread, stats, preview_count, include_replies, config) do
     {
-      :thread_summary,
-      thread.id,
+      {:thread_data, thread.id},
+      :summary,
       include_replies,
       preview_count,
       config.noko50_min,

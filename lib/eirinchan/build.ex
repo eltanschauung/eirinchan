@@ -32,6 +32,7 @@ defmodule Eirinchan.Build do
   end
 
   def publish_post(board, post, config, repo) do
+    if database_queue?(config), do: invalidate(post.thread_id || post.id)
     cond do
       not database_queue?(config) -> rebuild_after_post(board, post, config: config, repo: repo)
       config.generation_strategy == "defer" -> :ok
@@ -81,6 +82,7 @@ defmodule Eirinchan.Build do
     config = Keyword.fetch!(opts, :config)
     repo = Keyword.get(opts, :repo) || Repo
 
+    invalidate(thread.id)
     remove_thread_outputs(board, thread, config)
     dispatch(board, :indexes, config: config, repo: repo)
   end
@@ -210,7 +212,6 @@ defmodule Eirinchan.Build do
 
           case result do
             :ok ->
-              FragmentCache.clear()
               :ok
 
             error ->
@@ -233,7 +234,6 @@ defmodule Eirinchan.Build do
     with :ok <- write_index_pages(board, page_data_list, config),
          :ok <- write_catalog_pages(board, config, repo),
          :ok <- write_api_pages(board, page_data_list, config) do
-      FragmentCache.clear()
       remove_stale_index_pages(board, first_page.total_pages, config)
     end
   end
@@ -346,7 +346,17 @@ defmodule Eirinchan.Build do
     end
   end
 
+  # Fragment validators may include references to posts on other boards.
+  # Retain all unrelated data, stats snapshots and announcement entries.
+  defp invalidate(thread_id) do
+    FragmentCache.delete_namespaces([
+      {:thread_data, thread_id}, :board_fragment_md5, :thread_fragment_md5,
+      :recent_theme_content, :recent_theme_stats, :recent_theme_public_boards
+    ])
+  end
+
   defp dispatch(board, {:thread_and_indexes, thread_id}, opts) do
+    invalidate(thread_id)
     config = Keyword.fetch!(opts, :config)
     repo = Keyword.get(opts, :repo) || Repo
 
