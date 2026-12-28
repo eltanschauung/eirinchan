@@ -19,6 +19,41 @@ defmodule Eirinchan.Build do
 
   @environment Application.compile_env(:eirinchan, :environment)
 
+  # The database queue is the durable handoff. Its jobs become visible with
+  # the post. Filesystem dispatch must wait for a successful commit.
+  def stage_post(board, post, config, repo) do
+    if database_queue?(config) do
+      opts = [config: config, repo: repo]
+      with {:ok, _} <- BuildQueue.enqueue_thread(board, post.thread_id || post.id, opts),
+           {:ok, _} <- BuildQueue.enqueue_indexes(board, opts), do: :ok
+    else
+      :ok
+    end
+  end
+
+  def publish_post(board, post, config, repo) do
+    cond do
+      not database_queue?(config) -> rebuild_after_post(board, post, config: config, repo: repo)
+      config.generation_strategy == "defer" -> :ok
+      true -> drain_async(board, config, repo)
+    end
+  end
+
+  defp database_queue?(config) do
+    config.generation_strategy != "build_on_load" and config.queue.enabled == "db"
+  end
+
+  def recover_pending do
+    instance = Eirinchan.Settings.current_instance_config()
+    for board <- Boards.list_boards() do
+      config = Eirinchan.Runtime.Config.compose(nil, instance, board.config_overrides,
+        board: BoardRecord.to_board(board))
+      if config.generation_strategy == "immediate" do
+        process_pending(board: board, config: config)
+      end
+    end
+  end
+
   @spec rebuild_after_post(BoardRecord.t(), Eirinchan.Posts.Post.t(), keyword()) ::
           :ok | {:error, term()}
   def rebuild_after_post(%BoardRecord{} = board, post, opts \\ []) do

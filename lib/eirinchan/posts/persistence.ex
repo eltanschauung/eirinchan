@@ -157,7 +157,8 @@ defmodule Eirinchan.Posts.Persistence do
 
   defp finish_insert(s, post, :submission) do
     removal = Reply.apply_effects(s.thread, s.attrs, s.config, s.repo, s.now)
-    with :ok <- Posts.refresh_thread_metrics(s.thread || post, s.repo) do
+    with :ok <- Posts.refresh_thread_metrics(s.thread || post, s.repo),
+         :ok <- Eirinchan.Build.stage_post(s.board, post, s.config, s.repo) do
       {:ok, removal}
     end
   end

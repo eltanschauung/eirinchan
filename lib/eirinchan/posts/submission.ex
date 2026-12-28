@@ -5,6 +5,7 @@ defmodule Eirinchan.Posts.Submission do
   admission and accounts for successful inserts under the transaction lock.
   """
 
+  require Logger
   alias Eirinchan.{Antispam, Build, Polls, Repo}
 
   alias Eirinchan.Posts.{
@@ -102,16 +103,28 @@ defmodule Eirinchan.Posts.Submission do
              persistence: &persist/1
            ) do
       # Neither pruning nor build dispatch holds the posting transaction open.
-      {pruning, _} = :timer.tc(fn -> prune.(s.board, s.post, s.config, s.repo) end)
+      pruning = after_commit(:prune, fn -> prune.(s.board, s.post, s.config, s.repo) end)
 
-      {dispatch, _} =
-        :timer.tc(fn ->
-          Build.rebuild_after_post(s.board, s.post, config: s.config, repo: s.repo)
-        end)
+      dispatch =
+        after_commit(:publish, fn -> Build.publish_post(s.board, s.post, s.config, s.repo) end)
 
       Timing.log(s, nil, :ok, pruning, dispatch)
       {:ok, s.post, %{noko: false}}
     end
+  end
+
+  defp after_commit(stage, fun) do
+    {elapsed, result} = :timer.tc(fun)
+    if match?({:error, _}, result), do: Logger.error("Committed post failed #{stage}")
+    elapsed
+  rescue
+    error ->
+      Logger.error("Committed post failed #{stage} (#{inspect(error.__struct__)})")
+      0
+  catch
+    kind, _ ->
+      Logger.error("Committed post failed #{stage} (#{kind})")
+      0
   end
 
   # Guards return :ok. Only stages that produce data replace the submission.

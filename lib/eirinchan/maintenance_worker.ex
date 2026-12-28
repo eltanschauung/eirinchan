@@ -40,6 +40,7 @@ defmodule Eirinchan.MaintenanceWorker do
   def handle_info(:run, state) do
     config = state.config_provider.()
     _ = safe_run(config, state.repo)
+    Eirinchan.Build.recover_pending()
     schedule(next_interval(config))
     {:noreply, state}
   end
