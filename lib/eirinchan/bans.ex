@@ -3,7 +3,7 @@ defmodule Eirinchan.Bans do
   Minimal ban storage, checks, and appeal handling.
   """
 
-  import Ecto.Query, only: [from: 2]
+  import Ecto.Query, only: [from: 2, dynamic: 2]
 
   alias Eirinchan.Bans.{Appeal, Ban}
   alias Eirinchan.Bans.TargetResolver
@@ -366,8 +366,8 @@ defmodule Eirinchan.Bans do
     remote_ip = normalize_ip(remote_ip)
 
     repo.all(
-      from ban in Ban,
-        where: ban.active == true and (is_nil(ban.board_id) or ban.board_id == ^board.id),
+      from ban in candidates(remote_ip, opts),
+        where: (is_nil(ban.board_id) or ban.board_id == ^board.id),
         order_by: [desc: ban.inserted_at]
     )
     |> Enum.find(&(active?(&1) and ban_matches?(&1, remote_ip, opts)))
@@ -380,8 +380,7 @@ defmodule Eirinchan.Bans do
 
     bans =
       Repo.all(
-        from b in Ban,
-          where: b.active,
+        from b in candidates(ip, opts),
           select:
             struct(b, [:active, :expires_at, :board_id, :ip_subnet, :cookie_ref, :user_agent])
       )
@@ -407,6 +406,16 @@ defmodule Eirinchan.Bans do
       )
 
     count
+  end
+
+  defp candidates(ip, opts) do
+    now = DateTime.utc_now()
+    refs = Keyword.get(opts, :cookie_refs, [])
+    agent = Eirinchan.ClientMetadata.user_agent(opts[:user_agent])
+    address = IpMatching.candidates(ip, :ip_subnet)
+    matched = dynamic([b], ^address or b.cookie_ref in ^refs)
+    matched = if agent, do: dynamic([b], ^matched or b.user_agent == ^agent), else: matched
+    from b in Ban, where: b.active and (is_nil(b.expires_at) or b.expires_at > ^now), where: ^matched
   end
 
   defp ban_matches?(ban, remote_ip, opts) do
