@@ -60,7 +60,7 @@ jobs:
       - name: Install media tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes ffmpeg imagemagick libheif-plugin-libde265 libimage-exiftool-perl whois
+          sudo apt-get install --yes file qpdf util-linux ffmpeg imagemagick libheif-plugin-libde265 libimage-exiftool-perl whois
 
           python3 - <<'PY'
           import base64, pathlib, re, subprocess

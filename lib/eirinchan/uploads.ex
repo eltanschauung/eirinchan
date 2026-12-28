@@ -7,7 +7,7 @@ defmodule Eirinchan.Uploads do
 
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.Command
-  alias Eirinchan.Uploads.{Video, Thumbnail, Storage}
+  alias Eirinchan.Uploads.{Pdf, Video, Thumbnail, Storage}
 
   defdelegate video_allowed_for_upload?(data, ext, config), to: Video
   alias Eirinchan.Posts.Post
@@ -42,7 +42,9 @@ defmodule Eirinchan.Uploads do
         spoiler: false
       }
 
-      normalized_upload_metadata(upload.path, metadata, config)
+      with :ok <- Pdf.validate(upload.path, metadata) do
+        normalized_upload_metadata(upload.path, metadata, config)
+      end
     else
       {:error, _reason} -> {:error, :upload_failed}
     end
@@ -74,7 +76,7 @@ defmodule Eirinchan.Uploads do
 
   # Only report bounded categories. Never include paths, command output or image bytes.
   defp stage({:error, reason} = result, stage, ext) do
-    format = if ext in @processed_extensions, do: ext, else: "other"
+    format = if ext == ".pdf" or ext in @processed_extensions, do: ext, else: "other"
     cause = if is_atom(reason), do: reason, else: :unknown
 
     Logger.warning(fn ->
@@ -127,6 +129,12 @@ defmodule Eirinchan.Uploads do
              stage(
                refresh_stored_metadata(staged_path, staged_metadata, config),
                :metadata,
+               initial_metadata.ext
+             ),
+           :ok <-
+             stage(
+               Pdf.validate(staged_path, prepared_metadata),
+               :pdf_validation,
                initial_metadata.ext
              ),
            prepared_metadata <- Map.put(prepared_metadata, :spoiler, spoiler?),
@@ -259,6 +267,9 @@ defmodule Eirinchan.Uploads do
            expected_file_signature?(candidate, prefix) and allowed_extension?(candidate, config, op?)
          end))
   end
+
+  defp expected_file_signature?(".pdf", prefix), do: Pdf.header?(prefix)
+  defp expected_file_signature?(_, "%PDF-" <> _), do: false
 
   defp expected_file_signature?(".png", <<0x89, "PNG\r\n", 0x1A, "\n", _::binary>>), do: true
 
@@ -530,6 +541,9 @@ defmodule Eirinchan.Uploads do
       ext in [".jpg", ".jpeg"] ->
         file_type == "image/jpeg"
 
+      ext == ".pdf" or file_type == "application/pdf" ->
+        ext == ".pdf" and file_type == "application/pdf"
+
       ext == ".png" ->
         file_type == "image/png"
 
@@ -717,13 +731,19 @@ defmodule Eirinchan.Uploads do
     case Command.run("file", ["--mime-type", "-b", path], stderr_to_stdout: true) do
       {output, 0} ->
         case String.trim(output) do
-          "" -> MIME.from_path(normalized_name)
+          "" -> fallback_mime(normalized_name)
           mime_type -> mime_type
         end
 
       _ ->
-        MIME.from_path(normalized_name)
+        fallback_mime(normalized_name)
     end
+  end
+
+  defp fallback_mime(name) do
+    if String.downcase(Path.extname(name)) == ".pdf",
+      do: "application/octet-stream",
+      else: MIME.from_path(name)
   end
 
   defp normalize_stored_upload(path, config, metadata) do
