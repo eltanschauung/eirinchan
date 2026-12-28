@@ -1283,36 +1283,56 @@ defmodule Eirinchan.Posts do
   defp build_thread_summaries(threads, board, config, repo, opts) do
     include_replies = Keyword.get(opts, :include_replies, true)
 
-    entries = Enum.map(threads, fn thread ->
-      stats = thread_summary_stats(thread)
-      limit = if include_replies, do: thread_preview_count(thread, config), else: 0
-      key = thread_summary_cache_key(thread, stats, limit, include_replies, config)
-      {key, {thread, stats, limit}}
-    end)
-    by_key = Map.new(entries)
-    summaries = FragmentCache.fetch_many(Map.keys(by_key), fn keys ->
-      missing = Map.take(by_key,keys)
-      replies = preview_replies(repo,board.id,Map.values(missing))
-      Map.new(missing, fn {key,{thread,stats,limit}} ->
-        tail = Map.get(replies,thread.id,[]) |> Enum.take(limit) |> Enum.reverse()
-        {key,build_thread_summary(thread,tail,stats,config)}
+    entries =
+      Enum.map(threads, fn thread ->
+        stats = thread_summary_stats(thread)
+        limit = if include_replies, do: thread_preview_count(thread, config), else: 0
+        key = thread_preview_key(thread, stats, limit)
+        {key, {thread, stats, limit}}
       end)
+
+    by_key = Map.new(entries)
+
+    previews =
+      FragmentCache.fetch_many(Map.keys(by_key), fn keys ->
+        missing = Map.take(by_key, keys)
+        replies = preview_replies(repo, board.id, Map.values(missing))
+
+        Map.new(missing, fn {key, {thread, _stats, limit}} ->
+          tail = Map.get(replies, thread.id, []) |> Enum.take(limit) |> Enum.reverse()
+          {key, tail}
+        end)
+      end)
+
+    # The board query already returned current OP metadata. Only reuse the
+    # replies, including when an import updates flags without touching timestamps.
+    Enum.map(entries, fn {key, {thread, stats, _limit}} ->
+      build_thread_summary(thread, Map.fetch!(previews, key), stats, config)
     end)
-    Enum.map(entries,fn {key,_} -> Map.fetch!(summaries,key) end)
   end
 
-  defp preview_replies(repo,board_id,entries) do
-    ids = for {thread,_,n} <- entries, n > 0, do: thread.id
+  defp preview_replies(repo, board_id, entries) do
+    ids = for {thread, _, n} <- entries, n > 0, do: thread.id
+
     if ids == [] do
       %{}
     else
-      count = entries |> Enum.map(&elem(&1,2)) |> Enum.max()
-      tail = from p in Post,
-        where: p.board_id == ^board_id and p.thread_id == parent_as(:target).thread_id,
-        order_by: [desc: p.inserted_at,desc: p.id], limit: ^count
-      from(t in fragment("SELECT unnest(?) AS thread_id",type(^ids,{:array,:id})),
-        as: :target, inner_lateral_join: r in subquery(tail), on: true,
-        order_by: [desc: r.inserted_at,desc: r.id], select: r)
+      count = entries |> Enum.map(&elem(&1, 2)) |> Enum.max()
+
+      tail =
+        from(p in Post,
+          where: p.board_id == ^board_id and p.thread_id == parent_as(:target).thread_id,
+          order_by: [desc: p.inserted_at, desc: p.id],
+          limit: ^count
+        )
+
+      from(t in fragment("SELECT unnest(?) AS thread_id", type(^ids, {:array, :id})),
+        as: :target,
+        inner_lateral_join: r in subquery(tail),
+        on: true,
+        order_by: [desc: r.inserted_at, desc: r.id],
+        select: r
+      )
       |> repo.all()
       |> repo.preload(:extra_files)
       |> Enum.group_by(& &1.thread_id)
@@ -1342,14 +1362,11 @@ defmodule Eirinchan.Posts do
     }
   end
 
-  defp thread_summary_cache_key(thread, stats, preview_count, include_replies, config) do
+  defp thread_preview_key(thread, stats, preview_count) do
     {
       {:thread_data, thread.id},
-      :summary,
-      include_replies,
+      :preview,
       preview_count,
-      config.noko50_min,
-      config.noko50_count,
       thread.inserted_at,
       thread.updated_at,
       thread.bump_at,
