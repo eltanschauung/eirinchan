@@ -104,3 +104,9 @@ div.pages.pagination {
 .intro > input.delete {
   margin-block: 0;
 }
+
+/* Anchor expanded media to the file's left edge, below its details. */
+.file > a[data-inline-expandable][data-live-media-active] > img.full-image {
+  display: block;
+  margin: 0;
+}

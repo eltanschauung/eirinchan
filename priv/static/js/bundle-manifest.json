@@ -3,10 +3,10 @@
     {
       "label": "bundle:core",
       "output": "priv/static/js/bundle-public-core.js",
-      "output_bytes": 137994,
+      "output_bytes": 138107,
       "public_path": "/js/bundle-public-core.js",
-      "sha256": "639353a654309a840897f5996f4f7391ff40b508b76fe093bce431484ca339f1",
-      "source_bytes": 183373,
+      "sha256": "84260296ab13d31297accffd7eca2b88b8f1da0d2a6d0f7711bd15f86ee17cad",
+      "source_bytes": 183533,
       "sources": [
         "priv/static/js/jquery.min.js",
         "assets/js/options.js",
@@ -27,10 +27,10 @@
     {
       "label": "bundle:default",
       "output": "priv/static/js/bundle-public-default.js",
-      "output_bytes": 17819,
+      "output_bytes": 17914,
       "public_path": "/js/bundle-public-default.js",
-      "sha256": "f121370336fefd8f0990fed7e4e447f4448d24577c36ec012c858ecb6ccf8825",
-      "source_bytes": 34557,
+      "sha256": "9051be621c3d9b06f87a7657839af7cbbcbac354b2f422ba6179de49e27adf5c",
+      "source_bytes": 34758,
       "sources": [
         "assets/js/inline-expanding.js",
         "assets/js/expand.js",
@@ -41,10 +41,10 @@
     {
       "label": "bundle:thread",
       "output": "priv/static/js/bundle-public-thread.js",
-      "output_bytes": 319020,
+      "output_bytes": 319115,
       "public_path": "/js/bundle-public-thread.js",
-      "sha256": "6e3fd1685a4d7c15fd6aeaa424e06c55081ff216547d554f01f1544009b11fc9",
-      "source_bytes": 361220,
+      "sha256": "1436b63fa175926587c03c4e025f8426d314e5344342c073e2c9cf268d04487c",
+      "source_bytes": 361421,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/thread-stats.js",
@@ -69,10 +69,10 @@
     {
       "label": "bundle:index",
       "output": "priv/static/js/bundle-public-index.js",
-      "output_bytes": 321739,
+      "output_bytes": 321834,
       "public_path": "/js/bundle-public-index.js",
-      "sha256": "a50bb1dcb1bafc6f8789ff0b1fb3c3461700afccdb5cf6f72d9ebdab145acbdc",
-      "source_bytes": 367401,
+      "sha256": "36272e9dd9ee309c446fc04db2a439d714f9ce0f7795df25171eac69ee54aeca",
+      "source_bytes": 367602,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/strftime.min.js",
@@ -127,10 +127,10 @@
     {
       "label": "bundle:search",
       "output": "priv/static/js/bundle-public-search.js",
-      "output_bytes": 24452,
+      "output_bytes": 24547,
       "public_path": "/js/bundle-public-search.js",
-      "sha256": "b44a61f7f3304fece9f5b456a9ee409fc5ac6062d41e272a3e409f0e82e313bb",
-      "source_bytes": 47543,
+      "sha256": "d27320a90a92da2c09525e18d466160f465517748f13b15cf6f3511cdff44fd7",
+      "source_bytes": 47744,
       "sources": [
         "assets/js/search.js",
         "assets/js/inline-expanding.js",
@@ -223,10 +223,10 @@
     {
       "label": "maintained:js/image-hover.js",
       "output": "priv/static/js/image-hover.js",
-      "output_bytes": 3043,
+      "output_bytes": 3156,
       "public_path": "/js/image-hover.js",
-      "sha256": "bfc00dff6a619128c96ec5772a22e64a2da5a74e84fead259ddda05f42c630bf",
-      "source_bytes": 5483,
+      "sha256": "e47cde8ede5494b81db1161400a413f48258c59b56a146d4fcd91b41d5a88231",
+      "source_bytes": 5643,
       "sources": [
         "assets/js/image-hover.js"
       ]
@@ -234,10 +234,10 @@
     {
       "label": "maintained:js/inline-expanding.js",
       "output": "priv/static/js/inline-expanding.js",
-      "output_bytes": 3826,
+      "output_bytes": 3921,
       "public_path": "/js/inline-expanding.js",
-      "sha256": "85a71209c75c0fc1aa162dca2039c92e5ff81a56a358dafa81e2647ffe53feab",
-      "source_bytes": 8561,
+      "sha256": "4cfabd315758a54b0905928053064213ab327643eb008b60f1def4806c1d5cd3",
+      "source_bytes": 8762,
       "sources": [
         "assets/js/inline-expanding.js"
       ]

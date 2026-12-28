@@ -43,11 +43,14 @@
           translate("Image hover on catalog") +
           "</label><label class='image-hover' id='imageHoverFollowCursor'><input type='checkbox'> " +
           translate("Image hover should follow cursor") +
-          "</label></fieldset>"
+          "</label></fieldset>" +
+          "<label id='smoothImageEnlarge'><input type='checkbox'> " +
+          translate("Smooth image enlarge") +
+          "</label>"
       );
     }
 
-    $(".image-hover").each(function () {
+    $(".image-hover, #smoothImageEnlarge").each(function () {
       var label = $(this);
       var name = label.attr("id");
       var checkbox = label.children("input");

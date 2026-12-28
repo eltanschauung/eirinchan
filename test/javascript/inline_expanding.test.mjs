@@ -88,7 +88,7 @@ test("zero disables the concurrency cap", async () => {
   assert.equal(window.document.querySelectorAll(".full-image[src]").length, 3);
 });
 
-test("left click animates from thumbnail width after load and collapse cancels it", async () => {
+test("left click scales in place from thumbnail width after load and collapse cancels it", async () => {
   const window = await inlineExpandingWindow(1);
   const thumb = window.document.querySelector("#image-1 .post-image");
   thumb.getBoundingClientRect = () => ({width: 120, left: 25, top: 45});
@@ -104,7 +104,7 @@ test("left click animates from thumbnail width after load and collapse cancels i
   assert.equal(full.style.display, "none");
   full.dispatchEvent(new window.Event("load"));
   assert.equal(animation.options.duration, 100);
-  assert.equal(animation.frames[0].transform, "translate(5px, 15px) scale(0.1875)");
+  assert.equal(animation.frames[0].transform, "scale(0.1875)");
   assert.equal(animation.frames[1].transform, "none");
   assert.ok(animation.frames.every(frame => frame.transformOrigin === "top left" && !("width" in frame)));
   click(window, "image-1");
@@ -132,4 +132,20 @@ test("failed or cancelled downloads release the next image and ignore late loads
   assert.equal(full(2).style.display, "none");
   assert.ok(full(3).hasAttribute("src"));
   window.close();
+});
+
+test("disabled smooth enlargement reveals the full image immediately", async t => {
+  const window = await inlineExpandingWindow(1);
+  t.after(() => window.close());
+  window.localStorage.setItem("smoothImageEnlarge", "false");
+  const thumb = window.document.querySelector("#image-1 .post-image");
+  thumb.getBoundingClientRect = () => ({width: 120});
+  click(window, "image-1");
+  const full = window.document.querySelector("#image-1 .full-image");
+  full.getBoundingClientRect = () => ({width: 640});
+  let animated = false;
+  full.animate = () => { animated = true; };
+  full.dispatchEvent(new window.Event("load"));
+  assert.equal(full.style.display, "");
+  assert.equal(animated, false);
 });
