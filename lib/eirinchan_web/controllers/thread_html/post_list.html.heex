@@ -1,0 +1,74 @@
+<% quote_links = assigns[:quote_links] || quote_links(assigns) %>
+<%= for reply <- @summary.replies do %>
+  <% reply_public_id = PostView.public_post_id(reply) %>
+  <div
+    class={
+      if @show_yous && MapSet.member?(@own_post_ids, reply_public_id),
+        do: "post reply you",
+        else: "post reply"
+    }
+    id={"reply_#{reply_public_id}"}
+    data-fragment-version={
+      PostView.post_fragment_version(reply, @backlinks_map, @post_fragment_context)
+    }
+  >
+    <p class="intro">
+      <a id={to_string(reply_public_id)} class="post_anchor"></a>
+      <input
+        :if={!@mobile_client?}
+        type="checkbox"
+        class="delete"
+        name={"delete_#{reply_public_id}"}
+        id={"delete_#{reply_public_id}"}
+      />
+      <.reply_post_button />
+      <label for={"delete_#{reply_public_id}"}>
+        <.post_identity
+          post={reply}
+          config={@config}
+          board={@board}
+          moderator={@current_moderator}
+          own={@show_yous && MapSet.member?(@own_post_ids, reply_public_id)}
+        />
+      </label>
+      <.post_number_links
+        post_id={reply_public_id}
+        post_href={Eirinchan.ThreadPaths.thread_path(@board, @summary.thread, @config) <> "##{reply_public_id}"}
+        quote_href={PostView.reply_path(@board, @summary.thread, reply, @config, :quote)}
+        quote_to={reply_public_id}
+      />
+      <.backlinks
+        post={reply}
+        backlinks_map={@backlinks_map}
+        board={@board}
+        thread={@summary.thread}
+        config={@config}
+      />
+    </p>
+
+    <.files_block
+      post={reply}
+      config={@config}
+      board={@board}
+      moderator={@current_moderator}
+      secure_manage_token={@secure_manage_token}
+    />
+    <.post_controls
+      post={reply}
+      board={@board}
+      moderator={@current_moderator}
+      secure_manage_token={@secure_manage_token}
+    />
+
+    <.body_container
+      post={reply}
+      board={@board}
+      thread={@summary.thread}
+      config={@config}
+      quote_links={quote_links}
+      own_post_ids={@own_post_ids}
+      show_yous={@show_yous}
+    />
+  </div>
+  <br class="clear" />
+<% end %>

@@ -204,6 +204,34 @@ defmodule Eirinchan.Posts do
     end
   end
 
+  # Keep the board/id pairs intact, even when boards share public numbers.
+  def cross_quote_targets(pairs) do
+    targets =
+      for {uri, raw} <- pairs, id = normalize_public_post_id(raw), id != nil, uniq: true,
+        do: {uri, id}
+
+    if targets == [] do
+      []
+    else
+      {uris, ids} = Enum.unzip(targets)
+
+      from(post in Post,
+        join: board in BoardRecord,
+        on: board.id == post.board_id,
+        join: target in fragment(
+          "SELECT * FROM unnest(?, ?) AS targets(uri, public_id)",
+          type(^uris, {:array, :string}),
+          type(^ids, {:array, :id})
+        ),
+        on: board.uri == target.uri and post.public_id == target.public_id,
+        left_join: parent in Post,
+        on: parent.id == post.thread_id and parent.board_id == post.board_id,
+        select: {board.uri, post.public_id, coalesce(parent.public_id, parent.id), parent.slug, post.slug}
+      )
+      |> Repo.all()
+    end
+  end
+
   @spec public_posts_map(BoardRecord.t(), [String.t() | integer()], keyword()) :: %{
           integer() => Post.t()
         }

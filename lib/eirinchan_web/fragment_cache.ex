@@ -17,10 +17,17 @@ defmodule EirinchanWeb.FragmentCache do
 
   @impl true
   def init(:ok) do
-    {:ok, new_generation_state(%{table: create_table()})}
+    {:ok, new_generation_state(%{table: create_table(), order: new_order()})}
   end
 
   def fetch_or_store(key, fun) when is_function(fun, 0) do
+    {value, _} = fetch_with_result(key, fn -> {fun.(), nil} end)
+    value
+  end
+
+  # Return request-local work to the caller on a miss. Only the first
+  # element crosses the process boundary or enters the shared cache.
+  def fetch_with_result(key, fun) when is_function(fun, 0) do
     fetch_or_store(key, fun, @retry_attempts)
   end
 
@@ -85,19 +92,20 @@ defmodule EirinchanWeb.FragmentCache do
 
   def handle_call({:store_if_current, key, value, generation}, _from, state) do
     state = ensure_state_table(state)
-    if current_generation?(state, key, generation), do: insert_unsafe(key, value)
+    if current_generation?(state, key, generation), do: insert_unsafe(state.order, key, value)
     {:reply, :ok, state}
   end
 
   def handle_call(:clear, _from, state) do
     state = ensure_state_table(state)
     :ets.delete_all_objects(@table)
+    :ets.delete_all_objects(state.order)
     {:reply, :ok, new_generation_state(state)}
   end
 
   def handle_call({:delete_namespaces, namespaces}, _from, state) do
     state = ensure_state_table(state)
-    delete_namespaces_unsafe(namespaces)
+    delete_namespaces_unsafe(state.order, namespaces)
     versions = Map.get(state, :namespace_generations, %{})
     versions = Enum.reduce(namespaces, versions, &Map.put(&2, &1, make_ref()))
 
@@ -115,11 +123,17 @@ defmodule EirinchanWeb.FragmentCache do
     {:reply, :ok, state}
   end
 
+  @impl true
+  def handle_cast({:expire, stamp}, state) do
+    evict(state.order, stamp)
+    {:noreply, state}
+  end
+
   defp fetch_or_store(key, fun, attempts_left) when attempts_left > 0 do
     ensure_table()
 
     case lookup_fresh(key) do
-      {:ok, {:hit, value}} -> value
+      {:ok, {:hit, value}} -> {value, nil}
       {:ok, :miss} -> store_computed(key, fun, attempts_left)
       :retry -> fetch_or_store(key, fun, attempts_left - 1)
     end
@@ -130,7 +144,7 @@ defmodule EirinchanWeb.FragmentCache do
 
     case lookup_fresh_unsafe(key) do
       {:hit, value} ->
-        value
+        {value, nil}
 
       :miss ->
         store_computed(key, fun, 0)
@@ -139,9 +153,9 @@ defmodule EirinchanWeb.FragmentCache do
 
   defp store_computed(key, fun, attempts_left) do
     generation = owner_call({:generation, key_namespace(key)}, attempts_left)
-    value = fun.()
+    {value, _} = result = fun.()
     :ok = owner_call({:store_if_current, key, value, generation}, attempts_left)
-    value
+    result
   end
 
   defp lookup_fresh(key) do
@@ -152,11 +166,11 @@ defmodule EirinchanWeb.FragmentCache do
 
   defp lookup_fresh_unsafe(key) do
     case :ets.lookup(@table, key) do
-      [{^key, inserted_at, value}] ->
+      [{^key, {inserted_at, _} = stamp, value}] ->
         if monotonic_ms() - inserted_at <= ttl_ms() do
           {:hit, value}
         else
-          :ets.delete_object(@table, {key, inserted_at, value})
+          GenServer.cast(__MODULE__, {:expire, stamp})
           :miss
         end
 
@@ -165,49 +179,33 @@ defmodule EirinchanWeb.FragmentCache do
     end
   end
 
-  defp insert_unsafe(key, value) do
-    # A second in-flight computation may finish after another has stored this
-    # key. Replacing it does not consume capacity and must not evict a neighbor.
-    unless :ets.member(@table, key) and :ets.info(@table, :size) <= max_entries(),
-      do: evict_if_full()
+  # Only the owner writes either table. A unique sequence breaks ties
+  # between inserts in the same millisecond and fences delayed expirations.
+  defp new_order, do: :ets.new(:fragment_order, [:private, :ordered_set])
 
-    :ets.insert(@table, {key, monotonic_ms(), value})
+  defp insert_unsafe(order, key, value) do
+    case :ets.lookup_element(@table, key, 2, nil) do
+      nil -> :ok
+      old_stamp -> :ets.delete(order, old_stamp)
+    end
+
+    stamp = {monotonic_ms(), System.unique_integer([:monotonic])}
+    :ets.insert(@table, {key, stamp, value})
+    :ets.insert(order, {stamp, key})
+    trim(order, max_entries())
   end
 
-  defp evict_if_full do
-    size = :ets.info(@table, :size)
-    maximum = max_entries()
+  defp trim(order, maximum) do
+    if :ets.info(order, :size) > maximum do
+      evict(order, :ets.first(order))
+      trim(order, maximum)
+    end
+  end
 
-    case size - maximum + 1 do
-      count when count <= 0 ->
-        :ok
-
-      1 ->
-        # The common saturated-cache path needs only the oldest row. Folding
-        # avoids copying and sorting the whole table for every new entry.
-        oldest =
-          :ets.foldl(
-            fn
-              entry, nil ->
-                entry
-
-              {_key, timestamp, _value} = entry, {_, oldest_timestamp, _} = oldest ->
-                if timestamp < oldest_timestamp, do: entry, else: oldest
-            end,
-            nil,
-            @table
-          )
-
-        if oldest, do: :ets.delete_object(@table, oldest)
-
-      count ->
-        # If capacity was lowered at runtime, evict all excess entries in a
-        # single pass. This rare path retains the existing ordering policy.
-        @table
-        |> :ets.tab2list()
-        |> Enum.sort_by(fn {_key, inserted_at, _value} -> inserted_at end)
-        |> Enum.take(count)
-        |> Enum.each(fn entry -> :ets.delete_object(@table, entry) end)
+  defp evict(order, stamp) do
+    case :ets.take(order, stamp) do
+      [{^stamp, key}] -> :ets.delete(@table, key)
+      [] -> :ok
     end
   end
 
@@ -231,12 +229,19 @@ defmodule EirinchanWeb.FragmentCache do
     owner_call({:delete_namespaces, namespaces}, 0)
   end
 
-  defp delete_namespaces_unsafe(namespaces) do
+  defp delete_namespaces_unsafe(order, namespaces) do
     # Match on the key inside ETS without copying cached thread trees.
-    clauses = for namespace <- namespaces do
-      {{:"$1", :_, :_}, [{:"=:=", {:element, 1, :"$1"}, {:const, namespace}}], [true]}
+    delete_matching = fn table, pattern ->
+      clauses =
+        for namespace <- namespaces do
+          {pattern, [{:"=:=", {:element, 1, :"$1"}, {:const, namespace}}], [true]}
+        end
+
+      :ets.select_delete(table, clauses)
     end
-    :ets.select_delete(@table, clauses)
+
+    delete_matching.(@table, {:"$1", :_, :_})
+    delete_matching.(order, {:_, :"$1"})
     :ok
   end
 
@@ -314,9 +319,19 @@ defmodule EirinchanWeb.FragmentCache do
     end
   end
 
+  # Discard old-format cache entries on an in-place upgrade.
+  defp ensure_state_table(state) when not is_map_key(state, :order) do
+    table = create_table()
+    :ets.delete_all_objects(table)
+    new_generation_state(%{table: table, order: new_order()})
+  end
+
   defp ensure_state_table(state) do
     case :ets.whereis(@table) do
-      :undefined -> state |> Map.put(:table, create_table()) |> new_generation_state()
+      :undefined ->
+        :ets.delete_all_objects(state.order)
+        state |> Map.put(:table, create_table()) |> new_generation_state()
+
       _table -> state
     end
   end
@@ -342,7 +357,7 @@ defmodule EirinchanWeb.FragmentCache do
       :undefined ->
         :ets.new(@table, [
           :named_table,
-          :public,
+          :protected,
           :set,
           read_concurrency: true,
           write_concurrency: true

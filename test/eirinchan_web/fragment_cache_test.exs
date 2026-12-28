@@ -15,6 +15,12 @@ defmodule EirinchanWeb.FragmentCacheTest do
     :ok
   end
 
+  test "the transient render is only returned to the caller computing a miss" do
+    assert {:digest, :html} = FragmentCache.fetch_with_result(:page, fn -> {:digest, :html} end)
+    assert {:digest, nil} = FragmentCache.fetch_with_result(:page, fn -> flunk("cache miss") end)
+    assert [{:page, _, :digest}] = :ets.lookup(FragmentCache, :page)
+  end
+
   test "fetch_or_store caches values" do
     assert FragmentCache.fetch_or_store(:alpha, fn -> "one" end) == "one"
     assert FragmentCache.fetch_or_store(:alpha, fn -> "two" end) == "one"
@@ -193,6 +199,19 @@ defmodule EirinchanWeb.FragmentCacheTest do
     assert FragmentCache.fetch_or_store(:expiring, fn -> "one" end) == "one"
     Process.sleep(20)
     assert FragmentCache.fetch_or_store(:expiring, fn -> "two" end) == "two"
+  end
+
+  test "namespace invalidation and a late expiration leave replacement entries intact" do
+    Application.put_env(:eirinchan, :fragment_cache, max_entries: 2, ttl_ms: 60_000)
+    key = {:board, 1}
+    FragmentCache.fetch_or_store(key, fn -> :old end)
+    [{_, stamp, _}] = :ets.lookup(FragmentCache, key)
+    FragmentCache.delete_namespace(:board)
+    FragmentCache.fetch_or_store(key, fn -> :new end)
+    GenServer.cast(FragmentCache, {:expire, stamp})
+    FragmentCache.fetch_or_store(:other, fn -> :other end)
+    assert FragmentCache.size() == 2
+    assert FragmentCache.fetch_or_store(key, fn -> flunk("replacement evicted") end) == :new
   end
 
   test "evicts oldest entries at the configured size limit" do

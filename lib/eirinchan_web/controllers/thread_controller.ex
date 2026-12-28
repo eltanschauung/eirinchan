@@ -1,14 +1,12 @@
 defmodule EirinchanWeb.ThreadController do
   use EirinchanWeb, :controller
 
-  alias Eirinchan.Boards
   alias Eirinchan.Build
   alias Eirinchan.Posts
   alias Eirinchan.Posts.PublicIds
   alias Eirinchan.ThreadWatcher
   alias Eirinchan.ThreadPaths
   alias EirinchanWeb.Announcements
-  alias EirinchanWeb.BoardChrome
   alias EirinchanWeb.ErrorPages
   alias EirinchanWeb.Param
   alias EirinchanWeb.PostView
@@ -26,8 +24,6 @@ defmodule EirinchanWeb.ThreadController do
     case Posts.get_thread_view(board, normalized_thread_id, config: config, last_posts: noko50?) do
       {:ok, summary} ->
         _ = Build.ensure_thread(board, summary.thread.id, config: config)
-        boards = Boards.list_boards()
-        chrome = BoardChrome.for_board(board)
 
         canonical_path =
           if noko50? and summary.has_noko50 do
@@ -89,19 +85,11 @@ defmodule EirinchanWeb.ThreadController do
               global_message_html:
                 Announcements.global_message_html(config, surround_hr: true, board: board),
               page_num: page_num,
-              boards: boards,
-              board_chrome: chrome,
-              global_boardlist_groups:
-                BoardChrome.boardlist_groups(
-                  boards,
-                  chrome.boardlist_groups,
-                  mobile_client?: conn.assigns[:mobile_client?] || false
-                ),
               body_class: PublicControllerHelpers.moderator_body_class(conn, "active-thread"),
               head_extra_meta_tags:
-                EirinchanWeb.PublicShell.thread_meta(board, summary.thread, config)
+                if(fragment? or fragment_md5?, do: [], else: EirinchanWeb.PublicShell.thread_meta(board, summary.thread, config))
             ] ++
-              PublicControllerHelpers.public_shell_assigns(conn, :thread,
+              PublicControllerHelpers.board_shell_assigns(conn, board, :thread, fragment? or fragment_md5?,
                 javascript_config: config,
                 watcher_snapshot: watcher_snapshot,
                 head_meta_opts: [
@@ -123,8 +111,8 @@ defmodule EirinchanWeb.ThreadController do
           render_assigns =
             Keyword.put(render_assigns, :post_fragment_context, post_fragment_context)
 
-          fragment_md5 =
-            PublicControllerHelpers.render_fragment_md5(
+          {fragment_md5, render_assigns} =
+            EirinchanWeb.FragmentHash.prepare_posts(
               EirinchanWeb.ThreadHTML,
               :thread_fragment,
               render_assigns,
