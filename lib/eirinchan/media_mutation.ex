@@ -25,7 +25,7 @@ defmodule Eirinchan.MediaMutation do
     end
   end
 
-  defp with_thread(thread_id, fun) do
+  def with_thread(thread_id, fun) do
     key = {__MODULE__, thread_id}
 
     cond do

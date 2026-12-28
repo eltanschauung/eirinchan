@@ -38,8 +38,15 @@ defmodule Eirinchan.Posts.Moderation do
     repo = Keyword.get(opts, :repo, Repo)
     config = Keyword.get(opts, :config, Config.compose())
 
-    with {:ok, post} <- Posts.get_post(board, post_id, repo: repo),
-         file_paths <- post_delete_file_paths(post, repo),
+    with {:ok, post} <- Posts.get_post(board, post_id, repo: repo) do
+      delete_selected(board, post, repo, config)
+    else
+      _ -> {:error, :post_not_found}
+    end
+  end
+
+  defp delete_selected(board, post, repo, config) do
+    with file_paths <- post_delete_file_paths(post, repo),
          {:ok, _deleted_post} <- repo.delete(post) do
       _ = Posts.recalculate_thread_bump(board, post.thread_id, config: config, repo: repo)
       _ = Posts.sync_thread_metrics(board, post.thread_id, repo: repo)
@@ -95,25 +102,32 @@ defmodule Eirinchan.Posts.Moderation do
         repo.all(
           from post in Post,
             where: post.board_id in ^board_ids and post.ip_subnet == ^normalized_ip,
-            order_by: [desc: post.thread_id, desc: post.id]
+            order_by: [desc_nulls_last: post.thread_id, desc: post.id]
         )
       end
 
-    Enum.each(posts, fn post ->
-      board = Enum.find(boards, &(&1.id == post.board_id))
+    boards_by_id = Map.new(boards, &{&1.id, &1})
+    {deleted, skipped} =
+      Enum.split_with(posts, fn selected ->
+        board = Map.fetch!(boards_by_id, selected.board_id)
+        config = config_by_board[board.id] || opts[:config] || Config.compose()
 
-      config =
-        Map.get(config_by_board, board.id) || Keyword.get(opts, :config) || Config.compose()
-
-      _ = moderate_delete_post(board, post.id, Keyword.merge(opts, config: config, repo: repo))
-    end)
+        result = Eirinchan.MediaMutation.with_thread(selected.thread_id || selected.id, fn ->
+          with {:ok, current} <- Posts.get_post_by_internal_id(board, selected.id, repo: repo),
+               true <- current.thread_id == selected.thread_id and current.ip_subnet == normalized_ip do
+            delete_selected(board, current, repo, config)
+          end
+        end)
+        match?({:ok, _}, result)
+      end)
 
     {:ok,
      %{
-       deleted_post_ids: Enum.map(posts, & &1.id),
-       deleted_threads: posts |> Enum.filter(&is_nil(&1.thread_id)) |> Enum.map(& &1.id),
-       count: length(posts),
-       board_ids: posts |> Enum.map(& &1.board_id) |> Enum.uniq() |> Enum.sort()
+       skipped_count: length(skipped),
+       deleted_post_ids: Enum.map(deleted, & &1.id),
+       deleted_threads: deleted |> Enum.filter(&is_nil(&1.thread_id)) |> Enum.map(& &1.id),
+       count: length(deleted),
+       board_ids: deleted |> Enum.map(& &1.board_id) |> Enum.uniq() |> Enum.sort()
      }}
   end
 

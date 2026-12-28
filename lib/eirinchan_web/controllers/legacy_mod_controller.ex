@@ -124,11 +124,11 @@ defmodule EirinchanWeb.LegacyModController do
          :ok <- require_permission(moderator, :deletebyip),
          :ok <- verify_action_token(conn, "#{uri}/deletebyip/#{post_id}", token),
          {:ok, post} <- Posts.get_post(board, post_id),
-         {:ok, _result} <-
+         {:ok, result} <-
            Posts.moderate_delete_posts_by_ip(board, post.ip_subnet,
              config: board_config(board, conn)
            ) do
-      ModerationAudit.log(conn, "Deleted posts by IP #{display_ip_for_log(post.ip_subnet)}",
+      ModerationAudit.log(conn, "Deleted posts by IP #{display_ip_for_log(post.ip_subnet)} (#{result.count} deleted, #{result.skipped_count} skipped)",
         moderator: moderator,
         board: board
       )
@@ -144,7 +144,7 @@ defmodule EirinchanWeb.LegacyModController do
          :ok <- require_permission(moderator, :deletebyip_global),
          :ok <- verify_action_token(conn, "#{uri}/deletebyip/#{post_id}/global", token),
          {:ok, post} <- Posts.get_post(board, post_id),
-         {:ok, _result} <-
+         {:ok, result} <-
            Posts.moderate_delete_posts_by_ip(
              Moderation.list_accessible_boards(moderator),
              post.ip_subnet,
@@ -156,7 +156,7 @@ defmodule EirinchanWeb.LegacyModController do
            ) do
       ModerationAudit.log(
         conn,
-        "Deleted posts across boards by IP #{display_ip_for_log(post.ip_subnet)}",
+        "Deleted posts across boards by IP #{display_ip_for_log(post.ip_subnet)} (#{result.count} deleted, #{result.skipped_count} skipped)",
         moderator: moderator,
         board: board
       )
@@ -487,7 +487,7 @@ defmodule EirinchanWeb.LegacyModController do
     config = board_config(board, host)
 
     thread =
-      if is_nil(post.thread_id), do: post, else: elem(Posts.get_post(board, post.thread_id), 1)
+      if is_nil(post.thread_id), do: post, else: elem(Posts.get_post_by_internal_id(board, post.thread_id), 1)
 
     Eirinchan.ThreadPaths.thread_path(board, thread, config)
   rescue

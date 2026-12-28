@@ -1936,14 +1936,14 @@ defmodule EirinchanWeb.ManagePageController do
     with {:ok, moderator} <- ensure_moderator(conn),
          true <- PostView.can_view_ip?(moderator),
          {:ok, decoded_ip} <- decode_ip_param(ip),
-         {:ok, _result} <-
+         {:ok, result} <-
            Moderation.list_accessible_boards(moderator)
            |> then(
              &Eirinchan.Posts.moderate_delete_posts_by_ip(&1, decoded_ip,
                config_by_board: config_map(&1, EirinchanWeb.RequestMeta.request_host(conn))
              )
            ) do
-      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)}",
+      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{result.count} deleted, #{result.skipped_count} skipped)",
         subject_ip: decoded_ip,
         moderator: moderator
       )
@@ -1968,11 +1968,11 @@ defmodule EirinchanWeb.ManagePageController do
          {:ok, board} <- load_accessible_board(moderator, uri),
          true <- PostView.can_view_ip?(moderator, board),
          {:ok, decoded_ip} <- decode_ip_param(ip),
-         {:ok, _result} <-
+         {:ok, result} <-
            Eirinchan.Posts.moderate_delete_posts_by_ip(board, decoded_ip,
              config: effective_board_config(board, EirinchanWeb.RequestMeta.request_host(conn))
            ) do
-      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)}",
+      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{result.count} deleted, #{result.skipped_count} skipped)",
         subject_ip: decoded_ip,
         moderator: moderator,
         board: board
