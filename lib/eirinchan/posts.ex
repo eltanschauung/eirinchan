@@ -1173,14 +1173,14 @@ defmodule Eirinchan.Posts do
   @spec find_thread_page(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, pos_integer()} | {:error, :not_found}
   def find_thread_page(%BoardRecord{} = board, thread_id, opts \\ []) do
-    opts = Keyword.put_new(opts, :config, Config.compose())
+    opts = Keyword.put_new_lazy(opts, :config, &Config.compose/0)
     PostsThreadLookup.find_thread_page(board, thread_id, opts)
   end
 
   @spec get_thread_view(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, map()} | {:error, :not_found}
   def get_thread_view(%BoardRecord{} = board, thread_id, opts \\ []) do
-    opts = Keyword.put_new(opts, :config, Config.compose())
+    opts = Keyword.put_new_lazy(opts, :config, &Config.compose/0)
     PostsThreadLookup.get_thread_view(board, thread_id, opts)
   end
 

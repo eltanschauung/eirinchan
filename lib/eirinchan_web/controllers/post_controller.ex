@@ -250,8 +250,11 @@ defmodule EirinchanWeb.PostController do
   defp respond_created(conn, board, post, params, meta) do
     thread_id = post.thread_id || post.id
 
-    public_thread_id =
-      if post.thread_id, do: public_thread_id(board, thread_id), else: PublicIds.public_id(post)
+    parent = if post.thread_id, do: Posts.get_post_by_internal_id(board, thread_id), else: {:ok, post}
+    public_thread_id = case parent do
+      {:ok, thread} -> PublicIds.public_id(thread)
+      _ -> thread_id
+    end
 
     config = conn.assigns.current_board_config
     _ = maybe_record_post_ownership(conn, post)
@@ -261,19 +264,17 @@ defmodule EirinchanWeb.PostController do
     op? = is_nil(post.thread_id)
 
     redirect_path =
-      cond do
-        op? ->
-          thread_redirect_path(board, post, thread_id, config)
-
-        true ->
-          suffix = if post.thread_id, do: "#p#{PublicIds.public_id(post)}", else: ""
-          "#{thread_redirect_path(board, post, thread_id, config)}#{suffix}"
+      case parent do
+        {:ok, thread} ->
+          suffix = if op?, do: "", else: "#p#{PublicIds.public_id(post)}"
+          ThreadPaths.thread_path(board, thread, config) <> suffix
+        _ -> "/#{board.uri}"
       end
 
     if json_response?(conn, params) do
       {board_page_num, board_page_path} =
         if post.thread_id do
-          current_thread_page_state(board, thread_id, config)
+          current_thread_page_state(board, parent, config)
         else
           {1, "/#{board.uri}"}
         end
@@ -293,7 +294,7 @@ defmodule EirinchanWeb.PostController do
 
       payload =
         if post.thread_id do
-          case Posts.get_post_by_internal_id(board, thread_id) do
+          case parent do
             {:ok, thread} ->
               owned_post_ids = ajax_reply_owned_post_ids(conn, board, post)
 
@@ -461,17 +462,6 @@ defmodule EirinchanWeb.PostController do
       })
     else
       redirect(conn, to: redirect_path)
-    end
-  end
-
-  defp thread_redirect_path(board, %{thread_id: nil} = thread, _thread_id, config) do
-    ThreadPaths.thread_path(board, thread, config)
-  end
-
-  defp thread_redirect_path(board, _post, thread_id, config) do
-    case Posts.get_post_by_internal_id(board, thread_id) do
-      {:ok, thread} -> ThreadPaths.thread_path(board, thread, config)
-      {:error, :not_found} -> "/#{board.uri}/res/#{public_thread_id(board, thread_id)}.html"
     end
   end
 
@@ -874,11 +864,11 @@ defmodule EirinchanWeb.PostController do
     end
   end
 
-  defp current_thread_page_state(board, internal_thread_id, config) do
-    public_id = public_thread_id(board, internal_thread_id)
+  defp current_thread_page_state(board, {:error, _}, _config), do: {1, "/#{board.uri}"}
 
+  defp current_thread_page_state(board, {:ok, thread}, config) do
     page_num =
-      case Posts.find_thread_page(board, public_id, config: config) do
+      case Posts.find_thread_page(board, thread, config: config) do
         {:ok, value} -> value
         {:error, :not_found} -> 1
       end

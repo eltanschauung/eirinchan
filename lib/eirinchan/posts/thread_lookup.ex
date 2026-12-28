@@ -46,7 +46,7 @@ defmodule Eirinchan.Posts.ThreadLookup do
     repo = Keyword.get(opts, :repo, Repo)
     config = Keyword.fetch!(opts, :config)
 
-    with {:ok, %Post{} = thread} <- fetch_thread(board, thread_id, repo) do
+    with {:ok, %Post{} = thread} <- page_thread(board, thread_id, repo) do
       visible_thread_ids =
         repo.all(
           from(post in Post,
@@ -68,6 +68,9 @@ defmodule Eirinchan.Posts.ThreadLookup do
       end
     end
   end
+
+  defp page_thread(%{id: id}, %Post{board_id: id, thread_id: nil} = thread, _repo), do: {:ok, thread}
+  defp page_thread(board, id, repo), do: fetch_thread(board, id, repo)
 
   @spec get_thread_view(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, map()} | {:error, :not_found}
