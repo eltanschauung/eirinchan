@@ -168,6 +168,20 @@ defmodule Eirinchan.BuildQueueDriverTest do
     assert [%{attempts: 1}] = BuildQueue.list_pending()
   end
 
+  test "an immediate drain picks up a newer snapshot without waiting for maintenance" do
+    board = board_fixture()
+    {:ok, _} = BuildQueue.enqueue_indexes(board)
+    builder = fn _, _ ->
+      unless Process.put(:built_once, true), do: BuildQueue.enqueue_indexes(board)
+      :ok
+    end
+
+    assert %{processed: 2, failed: 0} =
+             Eirinchan.Build.process_pending(board: board, config: Eirinchan.Runtime.Config.compose(),
+               index_builder: builder, follow_up: true)
+    assert [] == BuildQueue.list_pending(board_id: board.id)
+  end
+
   test "expired database claims count toward the retry limit" do
     board = board_fixture()
     {:ok, job} = BuildQueue.enqueue_indexes(board)

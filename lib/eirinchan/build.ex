@@ -50,7 +50,7 @@ defmodule Eirinchan.Build do
       config = Eirinchan.Runtime.Config.compose(nil, instance, board.config_overrides,
         board: BoardRecord.to_board(board))
       if config.generation_strategy == "immediate" do
-        process_pending(board: board, config: config)
+        process_pending(board: board, config: config, follow_up: true)
       end
     end
   end
@@ -135,44 +135,57 @@ defmodule Eirinchan.Build do
     index_builder = Keyword.get(opts, :index_builder, &build_indexes/2)
     queue = [repo: repo, config: config, board_id: board && board.id]
 
-    BuildQueue.list_pending(queue)
-    |> Enum.reduce(%{processed: 0, failed: 0}, fn job, acc ->
-      case BuildQueue.mark_running(job, queue) do
-        {:ok, running} ->
-          result =
-            try do
-              current = board || repo.get(BoardRecord, job.board_id)
+    builder = fn running ->
+      current = board || repo.get(BoardRecord, running.board_id)
 
-              case running.kind do
-                "thread" ->
-                  thread_builder.(current, running.thread_id, config: config, repo: repo)
-
-                "indexes" ->
-                  index_builder.(current, config: config, repo: repo)
-              end
-            rescue
-              error -> {:error, error.__struct__}
-            catch
-              kind, _ -> {:error, kind}
-            end
-
-          if result == :ok or match?({:ok, _}, result) do
-            case BuildQueue.mark_done(running, queue) do
-              {:ok, _} -> %{acc | processed: acc.processed + 1}
-              _ -> %{acc | failed: acc.failed + 1}
-            end
-          else
-            BuildQueue.mark_failed(running, result, queue)
-            %{acc | failed: acc.failed + 1}
-          end
-
-        {:error, :already_claimed} ->
-          acc
-
-        _ ->
-          %{acc | failed: acc.failed + 1}
+      case running.kind do
+        "thread" -> thread_builder.(current, running.thread_id, config: config, repo: repo)
+        "indexes" -> index_builder.(current, config: config, repo: repo)
       end
+    end
+
+    BuildQueue.list_pending(queue)
+    |> Enum.reduce(%{processed: 0, failed: 0}, fn job, counts ->
+      run_job(job, queue, builder, counts, Keyword.get(opts, :follow_up, false))
     end)
+  end
+
+  defp run_job(job, queue, builder, counts, follow_up) do
+    case BuildQueue.mark_running(job, queue) do
+      {:ok, running} ->
+        case execute_job(running, queue, builder) do
+          {:ok, %{status: "pending"} = next} when follow_up ->
+            # A concurrent submitter may already have drained the queue while
+            # we held the claim. Give the newer snapshot one pass immediately.
+            run_job(next, queue, builder, %{counts | processed: counts.processed + 1}, false)
+
+          {:ok, _} -> %{counts | processed: counts.processed + 1}
+          _ -> %{counts | failed: counts.failed + 1}
+        end
+
+      {:error, :already_claimed} -> counts
+      _ -> %{counts | failed: counts.failed + 1}
+    end
+  end
+
+  defp execute_job(running, queue, builder) do
+    result =
+      try do
+        builder.(running)
+      rescue
+        error -> {:error, error.__struct__}
+      catch
+        kind, _ -> {:error, kind}
+      end
+
+    if result == :ok or match?({:ok, _}, result) do
+      BuildQueue.mark_done(running, queue)
+    else
+      case BuildQueue.mark_failed(running, result, queue) do
+        {:ok, _} -> {:error, :build_failed}
+        error -> error
+      end
+    end
   end
 
   @spec build_thread(BoardRecord.t(), integer(), keyword()) :: :ok | {:error, term()}
@@ -404,7 +417,7 @@ defmodule Eirinchan.Build do
   defp drain_async(board, config, repo) do
     run_async(fn ->
       Locking.with_exclusive_lock(config, "build_drain:#{board.id}", fn ->
-        process_pending(board: board, config: config, repo: repo)
+        process_pending(board: board, config: config, repo: repo, follow_up: true)
       end)
     end)
   end

@@ -40,9 +40,15 @@ defmodule Eirinchan.MaintenanceWorker do
   def handle_info(:run, state) do
     config = state.config_provider.()
     _ = safe_run(config, state.repo)
-    Eirinchan.Build.recover_pending()
+    recover_builds()
     schedule(next_interval(config))
     {:noreply, state}
+  end
+
+  defp recover_builds do
+    Eirinchan.Build.recover_pending()
+  rescue
+    error -> Logger.error("Build recovery deferred (#{inspect(error.__struct__)})")
   end
 
   defp run_maintenance(state) do
