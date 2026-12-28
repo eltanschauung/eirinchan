@@ -34,16 +34,12 @@ defmodule Eirinchan.Posts.Validation do
 
   def validate_upload_preflight(op?, attrs, config, request) do
     uploads = UploadPreparation.uploads(attrs)
-    embed? = present_embed?(attrs)
-
-    sticker_op? =
-      op? and config.allow_sticker_op and Stickers.contains_sticker?(attrs["body"], config)
 
     cond do
-      UploadPreparation.remote_upload_requested?(attrs) and uploads == [] ->
+      uploads == [] and UploadPreparation.remote_upload_requested?(attrs) ->
         {:error, :upload_failed}
 
-      op? and config.force_image_op and uploads == [] and not embed? and not sticker_op? ->
+      uploads == [] and missing_required_file?(op?, attrs, config) ->
         {:error, :file_required}
 
       config.reject_sample_filenames and sample_filename?(uploads) ->
@@ -101,34 +97,34 @@ defmodule Eirinchan.Posts.Validation do
 
   def validate_upload(op?, attrs, config, request) do
     entries = Map.get(attrs, "__upload_entries__", [])
-    embed? = present_embed?(attrs)
-
-    sticker_op? =
-      op? and config.allow_sticker_op and Stickers.contains_sticker?(attrs["body"], config)
 
     cond do
-      op? and config.force_image_op and entries == [] and not embed? and not sticker_op? ->
+      entries == [] and missing_required_file?(op?, attrs, config) ->
         {:error, :file_required}
-
-      op? and length(entries) > 1 and AccessList.enabled?() and
-          not AccessList.authorized?(request) ->
-        {:error, :access_list}
 
       entries == [] ->
         :ok
 
       true ->
-        with :ok <-
-               Enum.reduce_while(entries, :ok, fn %{upload: upload, metadata: metadata}, :ok ->
-                 case validate_upload_entry(upload, metadata, config, op?) do
-                   :ok -> {:cont, :ok}
-                   error -> {:halt, error}
-                 end
-               end),
-             :ok <- validate_total_upload_size(entries, config) do
-          :ok
+        with :ok <- validate_multi_upload(op? and length(entries) > 1, request),
+             :ok <- validate_entries(entries, config, op?) do
+          validate_total_upload_size(entries, config)
         end
     end
+  end
+
+  defp missing_required_file?(op?, attrs, config) do
+    op? and config.force_image_op and not present_embed?(attrs) and
+      not (config.allow_sticker_op and Stickers.contains_sticker?(attrs["body"], config))
+  end
+
+  defp validate_entries(entries, config, op?) do
+    Enum.reduce_while(entries, :ok, fn entry, :ok ->
+      case validate_upload_entry(entry.upload, entry.metadata, config, op?) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   def validate_image_dimensions(attrs, _config)

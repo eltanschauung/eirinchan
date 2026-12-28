@@ -14,10 +14,6 @@ defmodule EirinchanWeb.PostController do
   alias Eirinchan.PostOwnership
   alias Eirinchan.Posts
   alias Eirinchan.Posts.PublicIds
-  alias Eirinchan.Posts.RequestGuards
-  alias Eirinchan.Posts.ThreadLookup
-  alias Eirinchan.Posts.Validation
-  alias Eirinchan.Repo
   alias Eirinchan.Reports
   alias Eirinchan.Statistics
   alias Eirinchan.Statistics.PostOutcomes
@@ -49,29 +45,11 @@ defmodule EirinchanWeb.PostController do
     config = conn.assigns.current_board_config
     request = post_request(conn)
     conn = put_resp_header(conn, "cache-control", "private, no-store")
-    flag = if is_binary(params["user_flag"]), do: params["user_flag"], else: ""
-    thread_id = if params["thread"] != "", do: params["thread"]
-    count = params["image_count"]
 
-    image_count =
-      if is_binary(count) and count =~ ~r/\A[0-9]{1,8}\z/, do: String.to_integer(count), else: 0
+    case Posts.UploadCheck.check(board, params, request, config) do
+      :ok ->
+        json(conn, %{allowed: true})
 
-    # Keep the thread out of attrs so the text-only reply exemption never applies to files.
-    entries = if image_count > 0, do: [%{metadata: %{file_type: "image/"}}], else: []
-    attrs = %{"user_flag" => flag, "__upload_entries__" => entries}
-
-    with :ok <- RequestGuards.validate_board_lock(config, request, board),
-         :ok <- RequestGuards.validate_ipaccess(attrs, request, config, board),
-         :ok <- RequestGuards.validate_ban(attrs, request, board, config),
-         :ok <- RequestGuards.validate_ipaccess_time(attrs, request, config),
-         :ok <- RequestGuards.validate_ipaccess_upload(attrs, request, config, board),
-         :ok <- Validation.validate_multi_upload(params["multi_op"] == "true", request),
-         {:ok, thread} <- ThreadLookup.fetch_thread(board, thread_id, Repo),
-         :ok <- RequestGuards.validate_thread_lock(thread, request, board),
-         :ok <- Validation.validate_reply_limit(board, thread, config, Repo),
-         :ok <- Validation.validate_image_count(board, thread, image_count, config, Repo) do
-      json(conn, %{allowed: true})
-    else
       {:error, reason} ->
         conn
         |> PostOutcomes.mark(:check, reason, true)
@@ -217,42 +195,33 @@ defmodule EirinchanWeb.PostController do
         end
 
       :post ->
-        result = Posts.create_public_post(board, params, config: config, request: request)
+        submit_post(conn, board, params, config, request)
+    end
+  end
 
-        outcome =
-          case result do
-            {:ok, _, _} -> :accepted
-            {:error, %Ecto.Changeset{}} -> :changeset
-            {:error, reason} -> reason
-          end
+  defp submit_post(conn, board, params, config, request) do
+    upload? = Posts.UploadPreparation.has_upload?(params)
 
-        conn =
-          PostOutcomes.mark(
-            conn,
-            :post,
-            outcome,
-            Eirinchan.Posts.UploadPreparation.has_upload?(params)
-          )
+    case Posts.create_public_post(board, params, config: config, request: request) do
+      {:ok, post, meta} ->
+        conn
+        |> PostOutcomes.mark(:post, :accepted, upload?)
+        |> respond_created(board, post, params, meta)
 
-        case result do
-          {:ok, post, meta} ->
-            respond_created(conn, board, post, params, meta)
+      {:error, :banned} ->
+        conn
+        |> PostOutcomes.mark(:post, :banned, upload?)
+        |> respond_banned(board, request, config)
 
-          {:error, :banned} ->
-            respond_banned(conn, board, request, config)
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn
+        |> PostOutcomes.mark(:post, :changeset, upload?)
+        |> respond_changeset_error(changeset)
 
-          {:error, reason} when is_atom(reason) ->
-            respond_error(
-              conn,
-              reason,
-              error_status(reason),
-              error_message(reason, config),
-              config
-            )
-
-          {:error, %Ecto.Changeset{} = changeset} ->
-            respond_changeset_error(conn, changeset)
-        end
+      {:error, reason} when is_atom(reason) ->
+        conn
+        |> PostOutcomes.mark(:post, reason, upload?)
+        |> respond_error(reason, error_status(reason), error_message(reason, config), config)
     end
   end
 
@@ -554,7 +523,10 @@ defmodule EirinchanWeb.PostController do
     if Keyword.get(opts, :log?, true), do: log_post_error(:banned, status, conn)
 
     context =
-      Bans.appeal_context_for_request(board, request.remote_ip, config,
+      Bans.appeal_context_for_request(
+        board,
+        request.remote_ip,
+        config,
         Eirinchan.BanCookie.match_options(request)
       )
 
@@ -581,8 +553,14 @@ defmodule EirinchanWeb.PostController do
 
   def auth_ban_page(conn, board, request) do
     config = EirinchanWeb.BoardRuntime.board_config(board, conn)
-    context = Bans.appeal_context_for_request(board, request.remote_ip, config,
-      Eirinchan.BanCookie.match_options(request))
+
+    context =
+      Bans.appeal_context_for_request(
+        board,
+        request.remote_ip,
+        config,
+        Eirinchan.BanCookie.match_options(request)
+      )
 
     conn
     |> put_view(html: EirinchanWeb.PostHTML)
@@ -935,6 +913,7 @@ defmodule EirinchanWeb.PostController do
   defp error_status(:toomanycross), do: :unprocessable_entity
   defp error_status(:invalid_captcha), do: :unprocessable_entity
   defp error_status(:invalid_embed), do: :unprocessable_entity
+  defp error_status(:invalid_post_fields), do: :unprocessable_entity
   defp error_status(:invalid_post_mode), do: :forbidden
   defp error_status(:board_locked), do: :forbidden
   defp error_status(:body_too_long), do: :unprocessable_entity
@@ -1022,6 +1001,7 @@ defmodule EirinchanWeb.PostController do
   defp error_message(:toomanycross, config), do: config.error.toomanycross
   defp error_message(:invalid_captcha, config), do: config.error.captcha
   defp error_message(:invalid_embed, config), do: config.error.invalid_embed
+  defp error_message(:invalid_post_fields, _config), do: "A text field has an invalid format."
   defp error_message(:invalid_post_mode, config), do: config.error.bot
   defp error_message(:board_locked, config), do: config.error.board_locked
   defp error_message(:body_too_long, config), do: config.error.toolong_body

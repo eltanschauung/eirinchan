@@ -14,6 +14,17 @@ defmodule EirinchanWeb.PublicPostInputSecurityTest do
     |> put_req_header("x-csrf-token", token)
   end
 
+  test "structured values in text controls are rejected without creating a post" do
+    board = board_fixture()
+
+    for field <- ~w(body name embed file_url) do
+      response = submit(build_conn(), board, :json, %{field => %{"nested" => "x"}})
+      assert %{"error_code" => "invalid_post_fields"} = json_response(response, 422)
+    end
+
+    refute Eirinchan.Repo.get_by(Posts.Post, board_id: board.id)
+  end
+
   for route <- [:board, :legacy, :json] do
     @route route
     test "#{route} public posting rejects internal file, identity and state fields", %{conn: conn} do

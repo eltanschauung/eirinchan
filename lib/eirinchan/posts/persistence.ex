@@ -6,6 +6,7 @@ defmodule Eirinchan.Posts.Persistence do
   alias Eirinchan.Antispam
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.PosterIds
+  alias Eirinchan.Posts.{Reply, RequestGuards, Validation}
   alias Eirinchan.Posts.Cite
   alias Eirinchan.Posts.NntpReference
   alias Eirinchan.Posts.Post
@@ -16,8 +17,7 @@ defmodule Eirinchan.Posts.Persistence do
   alias Eirinchan.Uploads
 
   # Preserve the existing persistence-only entry point for callers that manage
-  # their own admission and accounting. Posts.create_post uses the arity below
-  # that explicitly distinguishes already-reserved uploads from text posts.
+  # their own admission and accounting. Normal submissions enter via create/1.
   def create_post_record(board, thread, attrs, request, repo, config, now, after_insert) do
     create_post_record(board, thread, attrs, request, repo, config, now, true, after_insert)
   end
@@ -45,101 +45,121 @@ defmodule Eirinchan.Posts.Persistence do
         upload_attempt?,
         after_insert
       ) do
+    persist(
+      %{
+        board: board,
+        thread: thread,
+        attrs: attrs,
+        request: request,
+        repo: repo,
+        config: config,
+        now: now,
+        upload?: upload_attempt?
+      },
+      after_insert
+    )
+  end
+
+  def create(submission), do: persist(submission, :submission)
+
+  defp persist(s, after_insert) do
     attrs =
-      attrs
-      |> ThreadFingerprint.put(thread, config)
-      |> PostFingerprint.put(request, config)
+      s.attrs
+      |> ThreadFingerprint.put(s.thread, s.config)
+      |> PostFingerprint.put(s.request, s.config)
 
-    upload_entries = Map.get(attrs, "__upload_entries__", [])
     cleanup_key = {__MODULE__, make_ref()}
-    Process.put(cleanup_key, [])
 
+    # File moves are outside PostgreSQL. Register each one immediately, and
+    # disarm compensation only once the transaction itself has returned success.
     try do
-      case repo.transaction(fn ->
-             with :ok <- reject_recent_duplicate_thread(board, thread, attrs, repo, config, now),
-                  :ok <- reject_recent_duplicate_post(board, attrs, repo, config, now),
-                  {:ok, locked_board} <- lock_board(board, repo) do
-               case text_post_admission(
-                      locked_board,
-                      attrs,
-                      request,
-                      repo,
-                      config,
-                      upload_attempt?
-                    ) do
-                 :ok ->
-                   grant = Eirinchan.AccessList.lock_post_grant(request, repo)
-
-                   with :ok <-
-                          Eirinchan.Posts.RequestGuards.validate_ipaccess_time(
-                            attrs,
-                            request,
-                            config,
-                            grant: grant,
-                            repo: repo
-                          ),
-                        :ok <- Eirinchan.Polls.reserve_creation(attrs, request, config, repo),
-                        {:ok, attrs} <- allocate_public_id(locked_board, attrs, repo),
-                        {:ok, post} <- insert_post(locked_board, thread, attrs, repo, config, now),
-                        {:ok, post} <- maybe_assign_poster_id(post, attrs, repo, config),
-                        {:ok, post} <-
-                          maybe_store_uploads(
-                            board,
-                            post,
-                            upload_entries,
-                            repo,
-                            config,
-                            cleanup_key
-                          ),
-                        :ok <- store_citations(locked_board, post, repo),
-                        :ok <-
-                          Eirinchan.AccessList.record_successful_post(
-                            grant,
-                            post,
-                            request,
-                            config,
-                            repo
-                          ),
-                        :ok <- after_insert.(),
-                        :ok <-
-                          Posts.sync_thread_metrics(locked_board, post.thread_id || post.id,
-                            repo: repo
-                          ) do
-                     unless upload_attempt?,
-                       do: Antispam.log_post(board, attrs, request, repo: repo)
-
-                     post
-                   else
-                     {:error, reason} -> repo.rollback(reason)
-                   end
-
-                 # A rejected recheck happens before board or post mutation;
-                 # commit any BrowserAbuse signal rather than rolling it back.
-                 {:error, reason} ->
-                   {:admission_rejected, reason}
-               end
-             else
-               {:error, reason} -> repo.rollback(reason)
-             end
-           end) do
+      case s.repo.transaction(fn -> transact(%{s | attrs: attrs}, after_insert, cleanup_key) end) do
         {:ok, {:admission_rejected, reason}} ->
           {:error, reason}
 
         {:ok, post} ->
-          Process.put({cleanup_key, :committed}, true)
+          Process.delete(cleanup_key)
           {:ok, post}
 
-        {:error, reason} ->
-          {:error, reason}
+        {:error, _} = error ->
+          error
       end
     after
-      unless Process.delete({cleanup_key, :committed}) do
-        cleanup_key
-        |> Process.get([])
-        |> cleanup_stored_files()
-      end
+      cleanup_stored_files(Process.delete(cleanup_key) || [])
+    end
+  end
 
-      Process.delete(cleanup_key)
+  defp transact(%{board: board, attrs: attrs, repo: repo, config: config} = s, after_insert, key) do
+    with :ok <- reject_recent_duplicate_thread(board, s.thread, attrs, repo, config, s.now),
+         :ok <- reject_recent_duplicate_post(board, attrs, repo, config, s.now),
+         {:ok, locked} <- lock_board(board, repo),
+         {:ok, thread} <- lock_reply(s, after_insert) do
+      case text_post_admission(locked, attrs, s.request, repo, config, s.upload?) do
+        :ok -> write(%{s | board: locked, thread: thread}, after_insert, key)
+        # Preserve browser abuse signals on refusal before any post mutation.
+        {:error, reason} -> {:admission_rejected, reason}
+      end
+    else
+      {:error, reason} -> repo.rollback(reason)
+    end
+  end
+
+  # A thread can fill, move, or be locked while an upload is processed.
+  # Recheck the current row only after the board allocation lock is held.
+  defp lock_reply(%{thread: nil}, _), do: {:ok, nil}
+  defp lock_reply(s, callback) when is_function(callback, 0), do: {:ok, s.thread}
+
+  defp lock_reply(s, :submission) do
+    query =
+      from p in Post,
+        where: p.board_id == ^s.board.id and p.id == ^s.thread.id and is_nil(p.thread_id),
+        lock: "FOR NO KEY UPDATE"
+
+    with %Post{} = thread <- s.repo.one(query),
+         :ok <- RequestGuards.validate_thread_lock(thread, s.request, s.board),
+         :ok <- Validation.validate_reply_limit(s.board, thread, s.config, s.repo),
+         :ok <- Validation.validate_image_limit(s.board, thread, s.attrs, s.config, s.repo) do
+      {:ok, thread}
+    else
+      nil -> {:error, :thread_not_found}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp write(
+         %{board: board, attrs: attrs, repo: repo, config: config, request: request} = s,
+         after_insert,
+         key
+       ) do
+    grant = Eirinchan.AccessList.lock_post_grant(request, repo)
+
+    with :ok <-
+           RequestGuards.validate_ipaccess_time(attrs, request, config, grant: grant, repo: repo),
+         :ok <- Eirinchan.Polls.reserve_creation(attrs, request, config, repo),
+         {:ok, attrs} <- allocate_public_id(board, attrs, repo),
+         {:ok, post} <- insert_post(board, s.thread, attrs, repo, config, s.now),
+         {:ok, post} <- maybe_assign_poster_id(post, attrs, repo, config),
+         {:ok, post} <-
+           store_uploads(board, post, Map.get(attrs, "__upload_entries__", []), repo, config, key),
+         :ok <- store_citations(board, post, repo),
+         :ok <- Eirinchan.AccessList.record_successful_post(grant, post, request, config, repo),
+         :ok <- finish_insert(s, post, after_insert) do
+      unless s.upload?, do: Antispam.log_post(board, attrs, request, repo: repo)
+      post
+    else
+      {:error, reason} -> repo.rollback(reason)
+    end
+  end
+
+  defp finish_insert(s, post, :submission) do
+    with :ok <- Reply.apply_effects(s.thread, s.attrs, s.config, s.repo, s.now) do
+      Posts.refresh_thread_metrics(s.thread || post, s.repo)
+    end
+  end
+
+  defp finish_insert(s, post, callback) do
+    with :ok <- callback.() do
+      Posts.sync_thread_metrics(s.board, post.thread_id || post.id, repo: s.repo)
     end
   end
 
@@ -152,113 +172,61 @@ defmodule Eirinchan.Posts.Persistence do
     Antispam.check_post(board, attrs, request, config, repo: repo)
   end
 
-  defp insert_post(board, nil, attrs, repo, config, now) do
+  defp insert_post(board, thread, attrs, repo, config, now) do
     attrs =
       attrs
       |> Map.put("board_id", board.id)
-      |> Map.put("thread_id", nil)
+      |> Map.put("thread_id", thread && thread.id)
       |> Map.update("body", "", &(&1 || ""))
       |> Map.put("ip_subnet", request_ip_string(attrs, config))
-      |> Map.put("bump_at", now)
-      |> Map.put("sticky", false)
-      |> Map.put("locked", false)
-      |> Map.put("cycle", false)
-      |> Map.put("sage", false)
-      |> Map.put("slug", maybe_slugify(attrs, config))
 
-    %Post{}
-    |> Post.create_changeset(attrs)
-    |> repo.insert()
-  end
-
-  defp insert_post(board, thread, attrs, repo, config, _now) do
     attrs =
-      attrs
-      |> Map.put("board_id", board.id)
-      |> Map.put("thread_id", thread.id)
-      |> Map.update("body", "", &(&1 || ""))
-      |> Map.put("ip_subnet", request_ip_string(attrs, config))
+      if thread,
+        do: attrs,
+        else:
+          Map.merge(attrs, %{
+            "bump_at" => now,
+            "sticky" => false,
+            "locked" => false,
+            "cycle" => false,
+            "sage" => false,
+            "slug" => maybe_slugify(attrs, config)
+          })
 
-    %Post{}
-    |> Post.create_changeset(attrs)
-    |> repo.insert()
+    %Post{} |> Post.create_changeset(attrs) |> repo.insert()
   end
 
-  defp maybe_store_uploads(_board, %Post{} = post, [], repo, _config, _cleanup_key),
-    do: {:ok, repo.preload(post, :extra_files)}
+  defp store_uploads(board, post, entries, repo, config, key) do
+    entries
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, post}, fn {entry, index}, {:ok, current} ->
+      suffix = if index == 0, do: nil, else: Integer.to_string(index)
 
-  defp maybe_store_uploads(board, %Post{} = post, [primary | rest], repo, config, cleanup_key) do
-    with {:ok, updated_post, stored_files} <-
-           store_primary_upload(board, post, primary, repo, config, cleanup_key),
-         {:ok, _extra_files, _stored_files} <-
-           store_extra_uploads(
-             board,
-             updated_post,
-             rest,
-             repo,
-             config,
-             stored_files,
-             cleanup_key
-           ) do
-      {:ok, repo.preload(updated_post, :extra_files)}
-    else
-      {:error, reason, _stored_files} ->
-        {:error, reason}
+      with {:ok, metadata} <- Uploads.finalize(board, current, config, entry.metadata, suffix) do
+        register_stored_file(key, metadata)
 
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp store_primary_upload(board, post, %{metadata: metadata}, repo, config, cleanup_key) do
-    case Uploads.finalize(board, post, config, metadata) do
-      {:ok, stored_metadata} ->
-        register_stored_file(cleanup_key, stored_metadata)
-
-        case post |> Post.create_changeset(stored_metadata) |> repo.update() do
-          {:ok, updated_post} ->
-            {:ok, updated_post, [stored_metadata]}
-
-          {:error, %Ecto.Changeset{} = changeset} ->
-            {:error, changeset}
+        case attach_file(current, metadata, index, repo) do
+          {:ok, updated} -> {:cont, {:ok, updated}}
+          {:error, _} = error -> {:halt, error}
         end
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp store_extra_uploads(_board, _post, [], _repo, _config, stored_files, _cleanup_key),
-    do: {:ok, [], stored_files}
-
-  defp store_extra_uploads(board, post, entries, repo, config, stored_files, cleanup_key) do
-    Enum.with_index(entries, 1)
-    |> Enum.reduce_while({:ok, [], stored_files}, fn {entry, position}, {:ok, inserted, stored} ->
-      case Uploads.finalize(board, post, config, entry.metadata, Integer.to_string(position)) do
-        {:ok, stored_metadata} ->
-          register_stored_file(cleanup_key, stored_metadata)
-
-          attrs =
-            stored_metadata
-            |> Map.put(:post_id, post.id)
-            |> Map.put(:position, position)
-
-          case %PostFile{} |> PostFile.create_changeset(attrs) |> repo.insert() do
-            {:ok, post_file} ->
-              {:cont, {:ok, [post_file | inserted], [stored_metadata | stored]}}
-
-            {:error, %Ecto.Changeset{} = changeset} ->
-              {:halt, {:error, changeset, [stored_metadata | stored]}}
-          end
-
-        {:error, reason} ->
-          {:halt, {:error, reason, stored}}
+      else
+        {:error, _} = error -> {:halt, error}
       end
     end)
     |> case do
-      {:ok, files, stored} -> {:ok, Enum.reverse(files), stored}
-      {:error, reason, stored} -> {:error, reason, stored}
+      {:ok, updated} -> {:ok, repo.preload(updated, :extra_files)}
+      {:error, _} = error -> error
     end
+  end
+
+  defp attach_file(post, metadata, 0, repo),
+    do: post |> Post.create_changeset(metadata) |> repo.update()
+
+  defp attach_file(post, metadata, position, repo) do
+    attrs = Map.merge(metadata, %{post_id: post.id, position: position})
+
+    with {:ok, _} <- %PostFile{} |> PostFile.create_changeset(attrs) |> repo.insert(),
+         do: {:ok, post}
   end
 
   def store_citations(board, post, repo) do

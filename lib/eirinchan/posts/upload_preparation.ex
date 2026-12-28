@@ -14,29 +14,63 @@ defmodule Eirinchan.Posts.UploadPreparation do
 
   def remote_upload_requested?(_attrs), do: false
 
-  def prepare_uploads(attrs, config, _opts \\ []) do
-    prepare_file_uploads(attrs, config)
-    |> case do
-      {:ok, prepared_attrs} ->
-        {:ok, prepared_attrs}
+  def prepare_uploads(attrs, config, opts \\ []) do
+    uploads = collect_uploads(attrs)
+    op? = Keyword.get_lazy(opts, :op?, fn -> is_nil(trim_to_nil(attrs["thread"])) end)
+    options = [op?: op?, spoiler?: truthy?(attrs["spoiler"])]
 
-      {:error, reason} ->
-        {:error, reason}
+    cond do
+      uploads == [] and remote_upload_requested?(attrs) ->
+        {:error, :upload_failed}
+
+      uploads == [] ->
+        {:ok, attrs |> Map.put("file", nil) |> Map.put("__upload_entries__", [])}
+
+      true ->
+        with {:ok, [primary | _] = entries} <- prepare_entries(uploads, config, options, []) do
+          {:ok,
+           attrs
+           |> Map.put("file", primary.upload)
+           |> Map.put("__upload_metadata__", primary.metadata)
+           |> Map.put("__upload_entries__", entries)}
+        end
     end
   end
 
-  def cleanup_uploads(attrs) when is_map(attrs) do
-    attrs
-    |> Map.get("__upload_entries__", [])
-    |> Enum.each(fn
+  # Until the full batch is handed to Submission, we own the staged files.
+  defp prepare_entries([], _, _, entries), do: {:ok, Enum.reverse(entries)}
+
+  defp prepare_entries([upload | rest], config, options, entries) do
+    result =
+      try do
+        Uploads.prepare(upload, config, options)
+      catch
+        kind, reason ->
+          cleanup_entries(entries)
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+
+    case result do
+      {:ok, metadata} ->
+        prepare_entries(rest, config, options, [%{upload: upload, metadata: metadata} | entries])
+
+      {:error, _} = error ->
+        cleanup_entries(entries)
+        error
+    end
+  end
+
+  def cleanup_uploads(attrs) when is_map(attrs),
+    do: cleanup_entries(Map.get(attrs, "__upload_entries__", []))
+
+  def cleanup_uploads(_attrs), do: :ok
+
+  defp cleanup_entries(entries) do
+    Enum.each(entries, fn
       %{metadata: metadata} -> Uploads.cleanup_prepared(metadata)
       _ -> :ok
     end)
-
-    :ok
   end
-
-  def cleanup_uploads(_attrs), do: :ok
 
   def normalize_embed(attrs, %{enable_embedding: false}) do
     {:ok, Map.put(attrs, "embed", nil)}
@@ -53,40 +87,6 @@ defmodule Eirinchan.Posts.UploadPreparation do
         else
           {:error, :invalid_embed}
         end
-    end
-  end
-
-  defp prepare_file_uploads(attrs, config) do
-    op? = is_nil(trim_to_nil(Map.get(attrs, "thread")))
-    spoiler? = truthy?(Map.get(attrs, "spoiler"))
-
-    with {:ok, attrs, uploads} <- maybe_add_remote_upload(attrs, config) do
-      case Enum.reduce_while(uploads, {:ok, []}, fn upload, {:ok, entries} ->
-             case Uploads.prepare(upload, config, op?: op?, spoiler?: spoiler?) do
-               {:ok, metadata} ->
-                 {:cont, {:ok, [%{upload: upload, metadata: metadata} | entries]}}
-
-               {:error, reason} ->
-                 Enum.each(entries, fn entry -> Uploads.cleanup_prepared(entry.metadata) end)
-                 {:halt, {:error, reason}}
-             end
-           end) do
-        {:ok, []} ->
-          {:ok, attrs |> Map.put("file", nil) |> Map.put("__upload_entries__", [])}
-
-        {:ok, entries} ->
-          entries = Enum.reverse(entries)
-          [primary | _] = entries
-
-          {:ok,
-           attrs
-           |> Map.put("file", primary.upload)
-           |> Map.put("__upload_metadata__", primary.metadata)
-           |> Map.put("__upload_entries__", maybe_apply_spoiler(attrs, entries))}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
     end
   end
 
@@ -183,29 +183,6 @@ defmodule Eirinchan.Posts.UploadPreparation do
 
       _ ->
         []
-    end)
-  end
-
-  defp maybe_add_remote_upload(attrs, _config) do
-    uploads = collect_uploads(attrs)
-
-    cond do
-      uploads != [] ->
-        {:ok, attrs, uploads}
-
-      is_nil(trim_to_nil(Map.get(attrs, "file_url") || Map.get(attrs, "url"))) ->
-        {:ok, attrs, uploads}
-
-      true ->
-        {:error, :upload_failed}
-    end
-  end
-
-  defp maybe_apply_spoiler(attrs, entries) do
-    spoiler? = truthy?(Map.get(attrs, "spoiler"))
-
-    Enum.map(entries, fn entry ->
-      %{entry | metadata: Map.put(entry.metadata, :spoiler, spoiler?)}
     end)
   end
 

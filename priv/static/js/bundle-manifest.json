@@ -41,10 +41,10 @@
     {
       "label": "bundle:thread",
       "output": "priv/static/js/bundle-public-thread.js",
-      "output_bytes": 319115,
+      "output_bytes": 318860,
       "public_path": "/js/bundle-public-thread.js",
-      "sha256": "1436b63fa175926587c03c4e025f8426d314e5344342c073e2c9cf268d04487c",
-      "source_bytes": 361421,
+      "sha256": "8f3a05a89a3329e0208610e5a9814255027602f1708c125cd6f796b46e150b90",
+      "source_bytes": 359925,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/thread-stats.js",
@@ -69,10 +69,10 @@
     {
       "label": "bundle:index",
       "output": "priv/static/js/bundle-public-index.js",
-      "output_bytes": 321834,
+      "output_bytes": 321579,
       "public_path": "/js/bundle-public-index.js",
-      "sha256": "36272e9dd9ee309c446fc04db2a439d714f9ce0f7795df25171eac69ee54aeca",
-      "source_bytes": 367602,
+      "sha256": "8491f7a318e379b368ce50718e59c4e334c607ef6f0a9d08baa15bc600690403",
+      "source_bytes": 366106,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/strftime.min.js",
@@ -97,10 +97,10 @@
     {
       "label": "bundle:catalog",
       "output": "priv/static/js/bundle-public-catalog.js",
-      "output_bytes": 34192,
+      "output_bytes": 33940,
       "public_path": "/js/bundle-public-catalog.js",
-      "sha256": "1846afdec31148d7fd34b5b5834a9dbfa4cab7441514a2e73563dd6b84e988e4",
-      "source_bytes": 60129,
+      "sha256": "bd0a44c7da223cf17519758d363f37f3a519f9222a8aa8b0d7114db1addc4cbb",
+      "source_bytes": 58633,
       "sources": [
         "assets/js/ajax.js",
         "priv/static/js/file-selector.js",
@@ -157,10 +157,10 @@
     {
       "label": "maintained:js/ajax.js",
       "output": "priv/static/js/ajax.js",
-      "output_bytes": 11004,
+      "output_bytes": 10752,
       "public_path": "/js/ajax.js",
-      "sha256": "aa190e615b9952cd773125061ba90fc281f15700eb8e1873c79683387131c3e6",
-      "source_bytes": 21378,
+      "sha256": "0ad9d1b026f48908b08062adc4bef429aabd208c8e344464a21f0bb44a57fb06",
+      "source_bytes": 19882,
       "sources": [
         "assets/js/ajax.js"
       ]
