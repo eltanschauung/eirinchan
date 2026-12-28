@@ -168,6 +168,31 @@ defmodule Eirinchan.BuildQueueDriverTest do
     assert [%{attempts: 1}] = BuildQueue.list_pending()
   end
 
+  test "expired database claims count toward the retry limit" do
+    board = board_fixture()
+    {:ok, job} = BuildQueue.enqueue_indexes(board)
+    {:ok, running} = BuildQueue.mark_running(job)
+    past = DateTime.add(DateTime.utc_now(), -1000)
+    Repo.update_all(from(j in Job, where: j.id == ^running.id), set: [started_at: past])
+    [expired] = BuildQueue.list_pending(board_id: board.id)
+    assert {:error, _} = BuildQueue.mark_running(expired, max_attempts: 1)
+    assert Repo.get!(Job, job.id).status == "failed"
+    assert {:error, :stale_claim} = BuildQueue.mark_done(running)
+  end
+
+  test "expired filesystem claims cannot delete a successor's file" do
+    board = board_fixture()
+    opts = [config: %{queue: %{enabled: "fs", path: Eirinchan.Scratch.directory()}}]
+    {:ok, _} = BuildQueue.enqueue_indexes(board, opts)
+    [job] = BuildQueue.list_pending(opts)
+    {:ok, running} = BuildQueue.mark_running(job, opts)
+    File.touch!(running.driver_meta.path, System.system_time(:second) - 1000)
+    assert [%{attempts: 1} = next] = BuildQueue.list_pending(opts)
+    {:ok, current} = BuildQueue.mark_running(next, opts)
+    assert {:error, _} = BuildQueue.mark_done(running, opts)
+    assert {:ok, _} = BuildQueue.mark_done(current, opts)
+  end
+
   test "a filesystem drain uses the same driver throughout" do
     root = Path.join(System.tmp_dir!(), "queue-#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(root) end)

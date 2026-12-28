@@ -107,7 +107,7 @@ defmodule Eirinchan.BuildQueue do
 
       "fs" ->
         with {:ok, path} <- validated_fs_job_path(job, queue_config(opts)),
-             claimed = Path.rootname(path) <> ".running",
+             claimed = fresh_claim_path(Path.dirname(path)),
              :ok <- File.rename(path, claimed),
              :ok <- File.touch(claimed) do
           {:ok, %{job | status: "running", driver_meta: %{job.driver_meta | path: claimed}}}
@@ -115,14 +115,18 @@ defmodule Eirinchan.BuildQueue do
 
       _ ->
         now = DateTime.utc_now()
-        cutoff = DateTime.add(now, -@lease_seconds)
+
+        # Only the owner of this exact expired lease may count the lost
+        # attempt. A fresh claim can never be completed by an older worker.
+        if job.status == "running" and
+             (is_nil(job.started_at) or DateTime.diff(now, job.started_at) >= @lease_seconds) do
+          mark_failed(job, :lease_expired, opts)
+        end
 
         query =
           from(j in Job,
-            where:
-              j.id == ^job.id and
-                ((j.status == "pending" and (is_nil(j.available_at) or j.available_at <= ^now)) or
-                   (j.status == "running" and (is_nil(j.started_at) or j.started_at < ^cutoff))),
+            where: j.id == ^job.id and j.status == "pending" and
+              (is_nil(j.available_at) or j.available_at <= ^now),
             select: j
           )
 
@@ -245,7 +249,15 @@ defmodule Eirinchan.BuildQueue do
       for path <- Path.wildcard(Path.join(root, "*.running")),
           {:ok, %{type: :regular, mtime: at}} <- [File.lstat(path, time: :posix)],
           at < System.system_time(:second) - @lease_seconds do
-        File.rename(path, Path.rootname(path) <> ".json")
+        recovery = fresh_claim_path(root)
+
+        with %Job{} = job <- fs_job_from_path(path),
+             true <- is_nil(board_id) or job.board_id == board_id,
+             :ok <- File.rename(path, recovery),
+             :ok <- File.touch(recovery) do
+          recovered = %{job | driver_meta: %{job.driver_meta | path: recovery}}
+          mark_failed(recovered, :lease_expired, opts)
+        end
       end
 
       root
@@ -333,6 +345,10 @@ defmodule Eirinchan.BuildQueue do
     queue_config
     |> Map.get(:path, "tmp/queue/build")
     |> Path.expand(project_root())
+  end
+
+  defp fresh_claim_path(root) do
+    Path.join(root, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false) <> ".running")
   end
 
   defp queue_filename do
