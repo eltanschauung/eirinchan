@@ -45,7 +45,7 @@ defmodule EirinchanWeb.ApiController do
     board = conn.assigns.current_board
 
     with {:ok, thread_id} <- Param.database_id(thread_id),
-         {:ok, summary} <- Posts.get_thread_view(board, thread_id) do
+         {:ok, summary} <- Posts.get_thread_view(board, thread_id, config: conn.assigns.current_board_config) do
       json(conn, Api.thread_json(summary, conn.assigns.current_board_config))
     else
       _ -> send_resp(conn, :not_found, "Thread not found")

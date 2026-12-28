@@ -165,7 +165,7 @@ defmodule Eirinchan.Build do
 
               maybe_write_file(
                 json_output,
-                Jason.encode!(Api.thread_json(summary)),
+                Jason.encode!(Api.thread_json(summary, config)),
                 summary.last_modified,
                 config
               )
@@ -286,7 +286,7 @@ defmodule Eirinchan.Build do
     per_page_results =
       Enum.reduce_while(page_data_list, :ok, fn page_data, :ok ->
         json_path = Path.join([board_root(), board.uri, "#{page_data.page - 1}.json"])
-        payload = Jason.encode!(Api.page_json(page_data))
+        payload = Jason.encode!(Api.page_json(page_data, config))
 
         case maybe_write_file(json_path, payload, page_last_modified(page_data), config) do
           :ok -> {:cont, :ok}
@@ -298,7 +298,7 @@ defmodule Eirinchan.Build do
          :ok <-
            maybe_write_file(
              Path.join([board_root(), board.uri, "catalog.json"]),
-             Jason.encode!(Api.catalog_json(page_data_list)),
+             Jason.encode!(Api.catalog_json(page_data_list, config: config)),
              pages_last_modified(page_data_list),
              config
            ) do
