@@ -23,10 +23,8 @@ defmodule EirinchanWeb.Plugs.AccessLog do
 
     register_before_send(conn, fn conn ->
       unless skip_access_log?(conn) do
-        case AccessLog.write(format_line(conn, goaccess_host(client_id))) do
-          :ok -> Statistics.record_request(conn)
-          _error -> :ok
-        end
+        _ = AccessLog.enqueue(format_line(conn, goaccess_host(client_id)))
+        Statistics.record_request(conn)
       end
 
       conn

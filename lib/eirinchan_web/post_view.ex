@@ -738,11 +738,10 @@ defmodule EirinchanWeb.PostView do
           Keyword.get(opts, :prefer_last_posts?, true)
         )
 
-    opts = Keyword.put(opts, :local_quote_hrefs, quote_hrefs)
+    body = display_body(post, config) || ""
+    opts = Keyword.merge(opts, local_quote_hrefs: quote_hrefs, cross_links: cross_links(body, board, config))
 
-    post
-    |> display_body(config)
-    |> Kernel.||("")
+    body
     |> String.replace("\r\n", "\n")
     |> String.replace("\r", "\n")
     |> String.split("\n", trim: false)
@@ -1158,7 +1157,7 @@ defmodule EirinchanWeb.PostView do
     rendered =
       line
       |> render_plain_urls(config)
-      |> render_cross_board_links(board, config)
+      |> render_cross_board_links(board, opts[:cross_links])
       |> render_quote_links(board, thread, config, opts)
       |> Stickers.replace_line(config)
       |> render_line_formatting()
@@ -1421,15 +1420,34 @@ defmodule EirinchanWeb.PostView do
     end
   end
 
-  defp render_cross_board_links(line, board, config) do
-    board_regex = Map.get(config, :board_regex, "[a-zA-Z0-9_]+")
-    regex = Regex.compile!("&gt;&gt;&gt;/((?:#{board_regex})f?)/(\\d+)?", "u")
+  defp cross_links(body, board, config) do
+    if String.contains?(body, ">>>/") do
+      pattern = Map.get(config, :board_regex, "[a-zA-Z0-9_]+")
+      regex = Regex.compile!("&gt;&gt;&gt;/((?:#{pattern})f?)/(\\d+)?", "u")
+      groups =
+        Regex.scan(regex, html_escape_to_string(body), capture: :all_but_first)
+        |> Enum.uniq()
+        |> Enum.filter(&match?([_, id] when id != "", &1))
+        |> Enum.group_by(&hd/1, &List.last/1)
 
+      links = for {uri, ids} <- groups,
+          target = if(uri == board.uri, do: board, else: Boards.get_board_by_uri(uri)),
+          target != nil,
+          {id, post} <- Posts.public_posts_map(target, ids),
+          into: %{} do
+        {{uri, Integer.to_string(id)}, ThreadPaths.thread_path(target, post.thread || post, config) <> "##{id}"}
+      end
+      {regex, links}
+    end
+  end
+
+  defp render_cross_board_links(line, _board, nil), do: line
+  defp render_cross_board_links(line, board, {regex, links}) do
     Regex.replace(regex, line, fn _match, board_uri, post_id ->
       if post_id in [nil, ""] do
         ~s(<a href="/#{board_uri}/index.html">&gt;&gt;&gt;/#{board_uri}/</a>)
       else
-        href = cross_board_post_href(board, board_uri, post_id, config)
+        href = Map.get(links, {board_uri, post_id}, "/#{board_uri}/res/#{post_id}.html##{post_id}")
 
         attrs =
           if board_uri == board.uri do
@@ -1441,49 +1459,6 @@ defmodule EirinchanWeb.PostView do
         ~s(<a#{attrs} href="#{href}">&gt;&gt;&gt;/#{board_uri}/#{post_id}</a>)
       end
     end)
-  end
-
-  defp cross_board_post_href(current_board, target_board_uri, post_id, config) do
-    # 1. Assign the value to a simple variable first cobson
-    current_uri = current_board.uri
-
-    case target_board_uri do
-      # 2. Pin the simple variable here
-      ^current_uri ->
-        resolve_post_href(current_board, post_id, config)
-
-      _ ->
-        case Boards.get_board_by_uri(target_board_uri) do
-          nil -> "/#{target_board_uri}/res/#{post_id}.html##{post_id}"
-          board -> resolve_post_href(board, post_id, config)
-        end
-    end
-  end
-
-  defp resolve_post_href(board, post_id, config) do
-    case Integer.parse(to_string(post_id)) do
-      {parsed_id, ""} ->
-        case Posts.get_post(board, parsed_id) do
-          {:ok, %Post{} = post} ->
-            thread =
-              if is_nil(post.thread_id) do
-                post
-              else
-                case Posts.get_post_by_internal_id(board, post.thread_id) do
-                  {:ok, %Post{} = thread} -> thread
-                  _ -> post
-                end
-              end
-
-            ThreadPaths.thread_path(board, thread, config) <> "##{parsed_id}"
-
-          _ ->
-            "/#{board.uri}/res/#{parsed_id}.html##{parsed_id}"
-        end
-
-      _ ->
-        "/#{board.uri}/res/#{post_id}.html##{post_id}"
-    end
   end
 
   defp relative_timestamp_string(%DateTime{} = inserted_at) do

@@ -5,6 +5,11 @@ defmodule EirinchanWeb.ModerationAudit do
 
   require Logger
 
+  def deletion_summary(result) do
+    "#{result.count} deleted, #{result.skipped_count} skipped, " <>
+      "#{result.missing_count} already removed, #{result.failed_count} failed"
+  end
+
   def log(conn, text, opts \\ []) when is_binary(text) do
     moderator = Keyword.get(opts, :moderator, conn.assigns[:current_moderator])
 

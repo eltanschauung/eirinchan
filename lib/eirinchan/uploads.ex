@@ -1,39 +1,21 @@
 defmodule Eirinchan.Uploads do
   @moduledoc """
-  Minimal single-file upload storage backed by the board build directory.
+  Owns upload preparation, staged paths, finalization and rollback.
   """
 
   require Logger
 
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.Command
+  alias Eirinchan.Uploads.{Video, Thumbnail, Storage}
+
+  defdelegate video_allowed_for_upload?(data, ext, config), to: Video
   alias Eirinchan.Posts.Post
 
   @signature_bytes 64
   @image_extensions [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".avif", ".heic"]
   @video_extensions [".webm", ".mp4"]
   @processed_extensions @image_extensions ++ @video_extensions
-  @video_codecs %{".webm" => ~w(vp8 vp9 av1), ".mp4" => ~w(h264 hevc vp9 av1 mpeg4)}
-  @audio_codecs %{".webm" => ~w(opus vorbis), ".mp4" => ~w(aac opus mp3 ac3 eac3)}
-  # ffprobe reports codec IDs, while FFmpeg's whitelist matches decoder names.
-  @decoder_aliases %{
-    "av1" => ~w(libdav1d libaom-av1),
-    "vp8" => ~w(libvpx),
-    "vp9" => ~w(libvpx-vp9),
-    "opus" => ~w(libopus),
-    "vorbis" => ~w(libvorbis),
-    "mp3" => ~w(mp3float)
-  }
-  @codec_whitelists Map.new(@video_codecs, fn {ext, video} ->
-                      codecs = video ++ Map.fetch!(@audio_codecs, ext)
-                      decoders = Enum.flat_map(codecs, &[&1 | Map.get(@decoder_aliases, &1, [])])
-                      {ext, Enum.join(decoders, ",")}
-                    end)
-                    |> Map.merge(%{
-                      ".avif" => "av1,libdav1d,libaom-av1",
-                      ".webp" => "webp,libwebp"
-                    })
-
   @spec describe(Plug.Upload.t(), map()) :: {:ok, map()} | {:error, atom()}
   def describe(%Plug.Upload{} = upload, config) do
     Eirinchan.MediaProcessing.run(fn -> do_describe(upload, config) end)
@@ -125,7 +107,7 @@ defmodule Eirinchan.Uploads do
              :inspect,
              Path.extname(normalized_name) |> String.downcase()
            ),
-         :ok <- stage(validate_video_probe(initial_metadata), :video_probe, initial_metadata.ext),
+         :ok <- stage(Video.validate_video_probe(initial_metadata), :video_probe, initial_metadata.ext),
          staged_metadata <- staged_upload_metadata(initial_metadata),
          {:ok, staged_path} <-
            stage(create_staged_upload_path(staged_metadata.ext), :staging, initial_metadata.ext) do
@@ -150,12 +132,12 @@ defmodule Eirinchan.Uploads do
            prepared_metadata <- Map.put(prepared_metadata, :spoiler, spoiler?),
            {:ok, staged_thumb_path} <-
              stage(
-               create_staged_thumbnail_path(thumbnail_extension(prepared_metadata, config)),
+               create_staged_thumbnail_path(Thumbnail.thumbnail_extension(prepared_metadata, config)),
                :thumbnail_staging,
                initial_metadata.ext
              ) do
         case stage(
-               generate_thumbnail(staged_path, staged_thumb_path, config, prepared_metadata, op?),
+               Thumbnail.generate_thumbnail(staged_path, staged_thumb_path, config, prepared_metadata, op?),
                :thumbnail,
                initial_metadata.ext
              ) do
@@ -311,10 +293,10 @@ defmodule Eirinchan.Uploads do
         metadata,
         suffix \\ nil
       ) do
-    base_name = unique_timestamp_base_name(board, post, config, metadata.ext, suffix)
+    base_name = Storage.unique_timestamp_base_name(board, post, config, metadata.ext, suffix)
     storage_name = "#{base_name}#{metadata.ext}"
     destination = Path.join([board_root(), board.uri, config.dir.img, storage_name])
-    thumb_ext = thumbnail_extension(metadata, config)
+    thumb_ext = Thumbnail.thumbnail_extension(metadata, config)
     thumb_name = "#{base_name}s#{thumb_ext}"
     thumb_destination = Path.join([board_root(), board.uri, config.dir.thumb, thumb_name])
 
@@ -323,13 +305,13 @@ defmodule Eirinchan.Uploads do
            stage(File.mkdir_p(Path.dirname(thumb_destination)), :store_thumbnail, metadata.ext),
          :ok <-
            stage(
-             move_to_destination(Map.get(metadata, :staged_path), destination),
+             Storage.move_to_destination(Map.get(metadata, :staged_path), destination),
              :store,
              metadata.ext
            ) do
       with :ok <-
              stage(
-               move_to_destination(Map.get(metadata, :staged_thumb_path), thumb_destination),
+               Storage.move_to_destination(Map.get(metadata, :staged_thumb_path), thumb_destination),
                :store_thumbnail,
                metadata.ext
              ) do
@@ -375,7 +357,7 @@ defmodule Eirinchan.Uploads do
       |> Path.dirname()
       |> File.mkdir_p!()
 
-      case move_to_destination(source, destination) do
+      case Storage.move_to_destination(source, destination) do
         :ok -> :ok
         {:error, _reason} -> {:error, :upload_failed}
       end
@@ -407,7 +389,7 @@ defmodule Eirinchan.Uploads do
          filename when is_binary(filename) <- List.last(relative),
          true <- filename == Path.basename(filename),
          extension <- filename |> Path.extname() |> String.downcase(),
-         {:ok, _} <- spoiler_thumbnail_format(extension),
+         {:ok, _} <- Thumbnail.spoiler_thumbnail_format(extension),
          :ok <- safe_spoiler_source(board_uri, directory_parts, filename) do
       nonce = :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
       staged_dir = Path.join(staging_root(), "spoiler-#{nonce}")
@@ -421,7 +403,7 @@ defmodule Eirinchan.Uploads do
             try do
               with :ok <- File.chmod(staged_dir, 0o700),
                    :ok <- File.cp(filesystem_path(file_path), staged_file),
-                   :ok <- generate_spoiler_thumbnail(staged_file, config),
+                   :ok <- Thumbnail.generate_spoiler_thumbnail(staged_file, config),
                    :ok <- publish_spoiler_thumbnail(staged_file, filesystem_path(new_path)) do
                 {:ok, new_path}
               else
@@ -522,7 +504,7 @@ defmodule Eirinchan.Uploads do
       when is_binary(source_path) and is_binary(destination_path) do
     Eirinchan.MediaProcessing.run(fn ->
       destination_path |> Path.dirname() |> File.mkdir_p!()
-      generate_thumbnail(source_path, destination_path, config, metadata, op?)
+      Thumbnail.generate_thumbnail(source_path, destination_path, config, metadata, op?)
     end)
   end
 
@@ -636,13 +618,13 @@ defmodule Eirinchan.Uploads do
   defp maybe_media_metadata(path, file_type, ext, config) do
     cond do
       image?(%{file_type: file_type, ext: ext}) ->
-        case image_metadata(path) do
+        case Thumbnail.image_metadata(path) do
           {:ok, data} -> data
           {:error, :invalid_image} -> %{width: nil, height: nil}
         end
 
       video_extension?(ext) ->
-        case video_metadata(path, ext, config) do
+        case Video.video_metadata(path, ext, config) do
           {:ok, data} -> data
           {:error, _reason} -> %{width: nil, height: nil}
         end
@@ -744,75 +726,6 @@ defmodule Eirinchan.Uploads do
     end
   end
 
-  defp move_to_destination(source, destination) do
-    case rename_upload(source, destination) do
-      :ok ->
-        _ = File.chmod(destination, 0o644)
-        :ok
-
-      {:error, _reason} ->
-        case File.cp(source, destination) do
-          :ok ->
-            _ = File.rm(source)
-            _ = File.chmod(destination, 0o644)
-            :ok
-
-          {:error, _copy_reason} ->
-            {:error, :upload_failed}
-        end
-    end
-  end
-
-  defp rename_upload(source, destination) do
-    if Process.get(:eirinchan_force_rename_failure) do
-      {:error, :forced}
-    else
-      File.rename(source, destination)
-    end
-  end
-
-  defp unique_timestamp_base_name(board, post, config, ext, suffix) do
-    timestamp =
-      post
-      |> post_timestamp()
-      |> DateTime.to_unix(:millisecond)
-
-    resolve_timestamp_base_name(board, config, timestamp, ext, suffix)
-  end
-
-  defp resolve_timestamp_base_name(board, config, timestamp, ext, suffix) do
-    base =
-      timestamp
-      |> Integer.to_string()
-      |> then(fn value -> if is_binary(suffix), do: "#{value}-#{suffix}", else: value end)
-
-    img_path = Path.join([board_root(), board.uri, config.dir.img, "#{base}#{ext}"])
-
-    thumb_ext =
-      thumbnail_extension(
-        %{
-          ext: ext,
-          file_type: ext |> MIME.type() |> to_string()
-        },
-        config
-      )
-
-    thumb_path = Path.join([board_root(), board.uri, config.dir.thumb, "#{base}s#{thumb_ext}"])
-
-    if File.exists?(img_path) or File.exists?(thumb_path) do
-      resolve_timestamp_base_name(board, config, timestamp + 1, ext, suffix)
-    else
-      base
-    end
-  end
-
-  defp post_timestamp(%Post{inserted_at: %DateTime{} = inserted_at}), do: inserted_at
-
-  defp post_timestamp(%Post{inserted_at: %NaiveDateTime{} = inserted_at}),
-    do: DateTime.from_naive!(inserted_at, "Etc/UTC")
-
-  defp post_timestamp(_post), do: DateTime.utc_now()
-
   defp normalize_stored_upload(path, config, metadata) do
     if image?(metadata) do
       args =
@@ -903,7 +816,7 @@ defmodule Eirinchan.Uploads do
              "-loglevel",
              "error",
              "-codec_whitelist",
-             codec_whitelist(source_ext),
+             Video.codec_whitelist(source_ext),
              "-i",
              source_path,
              "-frames:v",
@@ -1013,623 +926,6 @@ defmodule Eirinchan.Uploads do
   rescue
     _error ->
       {:error, :upload_failed}
-  end
-
-  defp image_metadata(path) do
-    case Command.run("identify", ["-format", "%w %h", first_frame_path(path)],
-           stderr_to_stdout: true
-         ) do
-      {output, 0} ->
-        case Regex.scan(~r/\d+/, output) |> Enum.map(&hd/1) do
-          [width, height | _rest] ->
-            {:ok, %{width: String.to_integer(width), height: String.to_integer(height)}}
-
-          _ ->
-            {:error, :invalid_image}
-        end
-
-      _ ->
-        {:error, :invalid_image}
-    end
-  end
-
-  defp generate_thumbnail(source, destination, config, metadata, op?) do
-    cond do
-      image?(metadata) ->
-        case render_image_preview(source, destination, config, metadata, op?) do
-          {:error, :upload_failed} = error ->
-            if animated_gif_thumb?(source, config) do
-              # Coalescing or blurring a full animation can exhaust the command budget.
-              # Retry only the preview, including the normal spoiler treatment.
-              Logger.warning("Animated GIF preview failed, retrying the first frame")
-              still = Map.put(config, :thumb_keep_animation_frames, 1)
-              render_image_preview(source, destination, still, metadata, op?)
-            else
-              error
-            end
-
-          result ->
-            result
-        end
-
-      video_extension?(metadata.ext) and get_in(config, [:webm, :use_ffmpeg]) ->
-        with :ok <- generate_video_thumbnail(source, destination, config, metadata, op?),
-             :ok <- maybe_compress_jpeg_thumbnail(destination, config) do
-          if Map.get(metadata, :spoiler),
-            do: generate_spoiler_thumbnail(destination, config),
-            else: :ok
-        end
-
-      true ->
-        generate_placeholder_thumbnail(destination, config, metadata)
-    end
-  end
-
-  defp render_image_preview(source, destination, config, metadata, op?) do
-    with :ok <- generate_image_thumbnail(source, destination, config, metadata, op?),
-         :ok <- maybe_compress_jpeg_thumbnail(destination, config) do
-      if Map.get(metadata, :spoiler),
-        do: generate_spoiler_thumbnail(destination, config),
-        else: :ok
-    end
-  end
-
-  defp generate_image_thumbnail(source, destination, config, metadata, op?) do
-    cond do
-      animated_gif_thumb?(source, config) and large_gif_preview?(metadata, config) ->
-        generate_scaled_gif(source, destination, config, op?)
-
-      animated_gif_thumb?(source, config) ->
-        generate_animated_gif_thumbnail(source, destination, config, op?)
-
-      minimum_copy_resize?(source, config) ->
-        case File.cp(source, destination) do
-          :ok -> :ok
-          {:error, _reason} -> {:error, :upload_failed}
-        end
-
-      true ->
-        geometry = image_thumbnail_geometry(config, op?)
-
-        case Command.run(
-               "convert",
-               image_thumbnail_args(source, destination, geometry, config),
-               stderr_to_stdout: true
-             ) do
-          {_output, 0} -> :ok
-          _ -> {:error, :upload_failed}
-        end
-    end
-  end
-
-  # ImageMagick coalesces full-size Q16 RGBA frames before resizing. Switch
-  # renderers when that sequence alone could exceed its 256 MiB memory limit.
-  defp large_gif_preview?(%{image_width: w, image_height: h}, config)
-       when is_integer(w) and is_integer(h) do
-    w * h * config.thumb_keep_animation_frames * 8 > 256 * 1024 * 1024
-  end
-
-  defp large_gif_preview?(_, _), do: false
-
-  defp generate_scaled_gif(source, destination, config, op?) do
-    ffmpeg = get_in(config, [:webm, :ffmpeg_path]) || "ffmpeg"
-
-    {w, h} =
-      if op?,
-        do: {config.thumb_op_width, config.thumb_op_height},
-        else: {config.thumb_width, config.thumb_height}
-
-    # Buffer only thumbnail-sized frames for palette generation.
-    frames = min(config.thumb_keep_animation_frames, max(1, div(16_777_216, max(w * h, 1))))
-
-    filter =
-      "trim=end_frame=#{frames},scale=#{w}:#{h}:force_original_aspect_ratio=decrease:flags=lanczos," <>
-        "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer"
-
-    args =
-      ~w(-nostdin -y -v error -max_pixels 16777216 -codec_whitelist gif -f gif -i) ++
-        [
-          source,
-          "-vf",
-          filter,
-          "-fps_mode",
-          "passthrough",
-          "-loop",
-          "0",
-          "-frames:v",
-          to_string(frames),
-          destination
-        ]
-
-    case Command.run(ffmpeg, args, stderr_to_stdout: true) do
-      {_, 0} ->
-        :ok
-
-      {_, status} ->
-        Logger.warning("Scaled GIF thumbnail conversion exited with status #{status}")
-        {:error, :upload_failed}
-    end
-  end
-
-  defp generate_animated_gif_thumbnail(source, destination, config, op?) do
-    geometry = image_thumbnail_geometry(config, op?)
-    frames = max(Map.get(config, :thumb_keep_animation_frames, 1) - 1, 0)
-    source_frames = "#{source}[0-#{frames}]"
-
-    case Command.run(
-           "convert",
-           [
-             source_frames,
-             "-coalesce",
-             "-thumbnail",
-             geometry,
-             "-layers",
-             "Optimize",
-             destination
-           ],
-           stderr_to_stdout: true
-         ) do
-      {_output, 0} ->
-        :ok
-
-      {_output, status} ->
-        Logger.warning("GIF thumbnail conversion exited with status #{status}")
-        {:error, :upload_failed}
-    end
-  end
-
-  defp first_frame_path(path) when is_binary(path) do
-    case String.downcase(Path.extname(path)) do
-      ext when ext in [".gif", ".webp", ".heic"] -> path <> "[0]"
-      _ -> path
-    end
-  end
-
-  defp image_thumbnail_geometry(config, true),
-    do: "#{config.thumb_op_width}x#{config.thumb_op_height}"
-
-  defp image_thumbnail_geometry(config, false),
-    do: "#{config.thumb_width}x#{config.thumb_height}"
-
-  defp minimum_copy_resize?(source, config) do
-    config.minimum_copy_resize and
-      Path.extname(source) == ".png" and
-      case image_metadata(source) do
-        {:ok, %{width: width, height: height}} ->
-          width <= config.thumb_width and height <= config.thumb_height
-
-        _ ->
-          false
-      end
-  end
-
-  defp animated_gif_thumb?(source, config) do
-    String.downcase(Path.extname(source)) == ".gif" and
-      gif_thumbnail_extension(config) == ".gif" and
-      max(Map.get(config, :thumb_keep_animation_frames, 1), 1) > 1
-  end
-
-  defp image_thumbnail_args(source, destination, geometry, config) do
-    []
-    |> Kernel.++([first_frame_path(source)])
-    |> maybe_add_thumbnail_auto_orient(config)
-    |> Kernel.++(["-thumbnail", geometry, destination])
-  end
-
-  defp maybe_add_thumbnail_auto_orient(args, config) do
-    if Map.get(config, :convert_auto_orient, true), do: args ++ ["-auto-orient"], else: args
-  end
-
-  defp generate_placeholder_thumbnail(destination, config, metadata) do
-    case file_icon_source(config, metadata) do
-      nil ->
-        generate_placeholder_label_thumbnail(destination, config, metadata)
-
-      icon_source ->
-        case File.cp(icon_source, destination) do
-          :ok -> :ok
-          {:error, _reason} -> {:error, :upload_failed}
-        end
-    end
-  end
-
-  defp generate_placeholder_label_thumbnail(destination, config, metadata) do
-    size = "#{config.thumb_width}x#{config.thumb_height}"
-
-    label =
-      metadata.file_name
-      |> Path.extname()
-      |> String.trim_leading(".")
-      |> String.upcase()
-      |> case do
-        "" -> "FILE"
-        ext -> ext
-      end
-
-    case Command.run(
-           "convert",
-           [
-             "-size",
-             size,
-             "xc:#f1ede3",
-             "-fill",
-             "#3b3426",
-             "-gravity",
-             "center",
-             "-pointsize",
-             "28",
-             "-annotate",
-             "0",
-             label,
-             destination
-           ],
-           stderr_to_stdout: true
-         ) do
-      {_output, 0} -> :ok
-      _ -> {:error, :upload_failed}
-    end
-  end
-
-  defp file_icon_source(config, metadata) do
-    ext = metadata.ext || ""
-    ext_without_dot = String.trim_leading(ext, ".")
-
-    icon_name =
-      Map.get(config.file_icons || %{}, ext) ||
-        Map.get(config.file_icons || %{}, ext_without_dot) ||
-        Map.get(config.file_icons || %{}, "default")
-
-    cond do
-      not is_binary(icon_name) ->
-        nil
-
-      is_binary(config.file_thumb) and String.contains?(config.file_thumb, "%s") ->
-        path = String.replace(config.file_thumb, "%s", icon_name)
-        if File.exists?(path), do: path, else: nil
-
-      File.exists?(icon_name) ->
-        icon_name
-
-      true ->
-        resolve_bundled_icon(icon_name)
-    end
-  end
-
-  defp resolve_bundled_icon(icon_name) do
-    candidates = [
-      Path.join(Application.app_dir(:eirinchan, "priv/static/static"), icon_name),
-      Path.join(Application.app_dir(:eirinchan, "priv/static"), icon_name)
-    ]
-
-    Enum.find(candidates, &File.exists?/1)
-  end
-
-  defp generate_spoiler_thumbnail(destination, config) do
-    extension = destination |> Path.extname() |> String.downcase()
-
-    with {:ok, format} <- spoiler_thumbnail_format(extension) do
-      temp_destination = destination <> ".blur#{extension}"
-
-      args =
-        spoiler_thumbnail_input_args(destination, extension) ++
-          ["-blur", "0x8", "-strip"] ++
-          spoiler_thumbnail_quality_args(extension, config) ++
-          ["#{format}:#{temp_destination}"]
-
-      case Command.run("convert", args, stderr_to_stdout: true) do
-        {_output, 0} ->
-          case File.rename(temp_destination, destination) do
-            :ok ->
-              :ok
-
-            {:error, _reason} ->
-              _ = File.rm(temp_destination)
-              {:error, :upload_failed}
-          end
-
-        _ ->
-          _ = File.rm(temp_destination)
-          {:error, :upload_failed}
-      end
-    end
-  end
-
-  defp spoiler_thumbnail_format(extension) when extension in [".jpg", ".jpeg"], do: {:ok, "JPEG"}
-  defp spoiler_thumbnail_format(".png"), do: {:ok, "PNG"}
-  defp spoiler_thumbnail_format(".gif"), do: {:ok, "GIF"}
-  defp spoiler_thumbnail_format(_extension), do: {:error, :upload_failed}
-
-  defp spoiler_thumbnail_input_args(destination, ".gif"),
-    do: [destination, "-coalesce", "-delete", "1--1"]
-
-  defp spoiler_thumbnail_input_args(destination, _extension), do: [first_frame_path(destination)]
-
-  defp spoiler_thumbnail_quality_args(extension, config)
-       when extension in [".jpg", ".jpeg"] do
-    quality = positive_integer(Map.get(config, :thumbnail_jpeg_quality), 85) |> min(100)
-    ["-quality", Integer.to_string(quality)]
-  end
-
-  defp spoiler_thumbnail_quality_args(_extension, _config), do: []
-
-  defp maybe_compress_jpeg_thumbnail(destination, config) do
-    case String.downcase(Path.extname(destination)) do
-      ext when ext in [".jpg", ".jpeg"] ->
-        quality = positive_integer(Map.get(config, :thumbnail_jpeg_quality), 85) |> min(100)
-
-        case Command.run(
-               "mogrify",
-               ["-strip", "-quality", Integer.to_string(quality), destination],
-               stderr_to_stdout: true
-             ) do
-          {_output, 0} -> :ok
-          _ -> {:error, :upload_failed}
-        end
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp positive_integer(value, _default) when is_integer(value) and value > 0, do: value
-  defp positive_integer(_value, default), do: default
-
-  defp thumbnail_extension(metadata, config) do
-    cond do
-      video_extension?(metadata.ext) ->
-        ".jpg"
-
-      metadata.ext in [".jpg", ".jpeg"] ->
-        ".jpg"
-
-      metadata.ext == ".png" ->
-        ".png"
-
-      metadata.ext == ".gif" ->
-        gif_thumbnail_extension(config)
-
-      true ->
-        ".png"
-    end
-  end
-
-  defp gif_thumbnail_extension(config) do
-    case Map.get(config, :thumb_ext, "") do
-      "" -> ".gif"
-      "gif" -> ".gif"
-      ".gif" -> ".gif"
-      "jpg" -> ".jpg"
-      ".jpg" -> ".jpg"
-      "jpeg" -> ".jpg"
-      ".jpeg" -> ".jpg"
-      "png" -> ".png"
-      ".png" -> ".png"
-      _ -> ".png"
-    end
-  end
-
-  defp video_metadata(path, ext, config) do
-    ffprobe = get_in(config, [:webm, :ffprobe_path]) || "ffprobe"
-
-    case Command.run(
-           ffprobe,
-           [
-             "-v",
-             "quiet",
-             "-codec_whitelist",
-             codec_whitelist(ext),
-             "-print_format",
-             "json",
-             "-show_format",
-             "-show_streams",
-             path
-           ],
-           stderr_to_stdout: true
-         ) do
-      {output, 0} ->
-        with {:ok, data} <- Jason.decode(output),
-             :ok <- validate_video_metadata(data, ext, config),
-             %{"width" => width, "height" => height} = stream <- primary_video_stream(data) do
-          {:ok, %{width: width, height: height, duration: video_duration(data), stream: stream}}
-        else
-          _ -> {:error, :invalid_video}
-        end
-
-      _ ->
-        {:error, :invalid_video}
-    end
-  end
-
-  defp primary_video_stream(%{"streams" => streams}) when is_list(streams) do
-    Enum.find(streams, fn stream -> Map.get(stream, "codec_type") == "video" end)
-  end
-
-  defp primary_video_stream(_), do: nil
-
-  defp audio_streams(%{"streams" => streams}) when is_list(streams) do
-    Enum.filter(streams, fn stream -> Map.get(stream, "codec_type") == "audio" end)
-  end
-
-  defp audio_streams(_), do: []
-
-  defp video_duration(%{"format" => %{"duration" => duration}}) when is_binary(duration) do
-    case Float.parse(duration) do
-      {value, _} -> value
-      :error -> 0.0
-    end
-  end
-
-  defp video_duration(_), do: 0.0
-
-  @doc false
-  def video_allowed_for_upload?(data, ext, config) do
-    with %{"format" => format} <- data,
-         %{"format_name" => format_name} <- format,
-         %{"codec_name" => codec} <- primary_video_stream(data),
-         :ok <- validate_video_format(ext, format_name, codec),
-         :ok <- validate_video_audio(data, ext, config),
-         :ok <- validate_video_duration(data, config) do
-      :ok
-    else
-      _ -> {:error, :invalid_video}
-    end
-  end
-
-  defp validate_video_metadata(data, ext, config),
-    do: video_allowed_for_upload?(data, ext, config)
-
-  # A failed probe leaves dimensions unset. Do not allow thumbnail generation
-  # to turn an unsupported stream or disallowed soundtrack into an accepted post.
-  defp validate_video_probe(%{ext: ext, image_width: w, image_height: h})
-       when ext in @video_extensions do
-    if is_integer(w) and w > 0 and is_integer(h) and h > 0,
-      do: :ok,
-      else: {:error, :invalid_video}
-  end
-
-  defp validate_video_probe(_), do: :ok
-
-  defp validate_video_format("." <> container = ext, format_name, codec)
-       when is_binary(format_name) do
-    if container in String.split(format_name, ",") and codec in Map.get(@video_codecs, ext, []),
-      do: :ok,
-      else: {:error, :invalid_video}
-  end
-
-  defp validate_video_format(_, _, _), do: {:error, :invalid_video}
-
-  defp validate_video_audio(data, ext, config) do
-    audio_codecs = audio_streams(data) |> Enum.map(&Map.get(&1, "codec_name"))
-
-    allowed_codecs = Map.get(@audio_codecs, ext, [])
-
-    cond do
-      audio_codecs == [] -> :ok
-      not get_in(config, [:webm, :allow_audio]) -> {:error, :invalid_video}
-      Enum.all?(audio_codecs, &(&1 in allowed_codecs)) -> :ok
-      true -> {:error, :invalid_video}
-    end
-  end
-
-  defp validate_video_duration(data, config) do
-    max_length = get_in(config, [:webm, :max_length]) || 120
-
-    if video_duration(data) <= max_length do
-      :ok
-    else
-      {:error, :invalid_video}
-    end
-  end
-
-  defp generate_video_thumbnail(source, destination, config, metadata, op?) do
-    ffmpeg = get_in(config, [:webm, :ffmpeg_path]) || "ffmpeg"
-    {width, height} = thumbnail_dimensions_for_video(metadata, config, op?)
-    midpoint = max(floor(Map.get(metadata, :duration, 0.0) / 2), 0)
-
-    args = [
-      "-y",
-      "-strict",
-      "-2",
-      "-ss",
-      Integer.to_string(midpoint),
-      "-codec_whitelist",
-      codec_whitelist(metadata.ext),
-      "-i",
-      source,
-      "-v",
-      "quiet",
-      "-an",
-      "-vframes",
-      "1",
-      "-f",
-      "mjpeg",
-      "-vf",
-      "scale=#{width}:#{height}",
-      destination
-    ]
-
-    case Command.run(ffmpeg, args, stderr_to_stdout: true) do
-      {_output, 0} ->
-        if File.exists?(destination),
-          do: :ok,
-          else: generate_video_thumbnail_from_start(source, destination, config, metadata, op?)
-
-      _ ->
-        generate_video_thumbnail_from_start(source, destination, config, metadata, op?)
-    end
-  end
-
-  defp generate_video_thumbnail_from_start(source, destination, config, metadata, op?) do
-    ffmpeg = get_in(config, [:webm, :ffmpeg_path]) || "ffmpeg"
-    {width, height} = thumbnail_dimensions_for_video(metadata, config, op?)
-
-    case Command.run(
-           ffmpeg,
-           [
-             "-y",
-             "-strict",
-             "-2",
-             "-ss",
-             "0",
-             "-codec_whitelist",
-             codec_whitelist(metadata.ext),
-             "-i",
-             source,
-             "-v",
-             "quiet",
-             "-an",
-             "-vframes",
-             "1",
-             "-f",
-             "mjpeg",
-             "-vf",
-             "scale=#{width}:#{height}",
-             destination
-           ],
-           stderr_to_stdout: true
-         ) do
-      {_output, 0} ->
-        if File.exists?(destination), do: :ok, else: {:error, :upload_failed}
-
-      _ ->
-        {:error, :upload_failed}
-    end
-  end
-
-  defp codec_whitelist(ext), do: Map.fetch!(@codec_whitelists, ext)
-
-  defp thumbnail_dimensions_for_video(metadata, config, op?) do
-    max_width = if op?, do: config.thumb_op_width, else: config.thumb_width
-    max_height = if op?, do: config.thumb_op_height, else: config.thumb_height
-
-    case fit_dimensions(
-           media_dimension(metadata, :image_width, :width),
-           media_dimension(metadata, :image_height, :height),
-           max_width,
-           max_height
-         ) do
-      {width, height} -> {width, height}
-      nil -> {max_width, max_height}
-    end
-  end
-
-  defp media_dimension(metadata, primary_key, fallback_key) when is_map(metadata) do
-    Map.get(metadata, primary_key) ||
-      Map.get(metadata, fallback_key) ||
-      Map.get(metadata, Atom.to_string(primary_key)) ||
-      Map.get(metadata, Atom.to_string(fallback_key))
-  end
-
-  defp media_dimension(_metadata, _primary_key, _fallback_key), do: nil
-
-  defp fit_dimensions(nil, _height, _max_width, _max_height), do: nil
-  defp fit_dimensions(_width, nil, _max_width, _max_height), do: nil
-
-  defp fit_dimensions(width, height, max_width, max_height)
-       when is_integer(width) and is_integer(height) and width > 0 and height > 0 do
-    scale = min(max_width / width, max_height / height)
-    scale = if scale > 1.0, do: 1.0, else: scale
-    {max(trunc(width * scale), 1), max(trunc(height * scale), 1)}
   end
 
   defp normalized_media_extension(ext, file_type) when is_binary(ext) and is_binary(file_type) do

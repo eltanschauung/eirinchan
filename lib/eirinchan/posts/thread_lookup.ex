@@ -28,10 +28,11 @@ defmodule Eirinchan.Posts.ThreadLookup do
     with {:ok, normalized_thread_id} <- normalize_internal_thread_id(thread_id),
          %Post{} = thread <-
            repo.one(
-             from post in Post,
+             from(post in Post,
                where:
                  post.id == ^normalized_thread_id and post.board_id == ^board.id and
                    is_nil(post.thread_id)
+             )
            ) do
       {:ok, load_thread_posts(board, thread, repo)}
     else
@@ -45,10 +46,10 @@ defmodule Eirinchan.Posts.ThreadLookup do
     repo = Keyword.get(opts, :repo, Repo)
     config = Keyword.fetch!(opts, :config)
 
-    with {:ok, %Post{} = thread} <- fetch_thread(board, thread_id, repo) do
+    with {:ok, %Post{} = thread} <- page_thread(board, thread_id, repo) do
       visible_thread_ids =
         repo.all(
-          from post in Post,
+          from(post in Post,
             where: post.board_id == ^board.id and is_nil(post.thread_id),
             order_by: [
               desc: post.sticky,
@@ -58,6 +59,7 @@ defmodule Eirinchan.Posts.ThreadLookup do
             ],
             limit: ^(config.threads_per_page * config.max_pages),
             select: post.public_id
+          )
         )
 
       case Enum.find_index(visible_thread_ids, &(&1 == thread.public_id)) do
@@ -66,6 +68,9 @@ defmodule Eirinchan.Posts.ThreadLookup do
       end
     end
   end
+
+  defp page_thread(%{id: id}, %Post{board_id: id, thread_id: nil} = thread, _repo), do: {:ok, thread}
+  defp page_thread(board, id, repo), do: fetch_thread(board, id, repo)
 
   @spec get_thread_view(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, map()} | {:error, :not_found}
@@ -90,10 +95,11 @@ defmodule Eirinchan.Posts.ThreadLookup do
     with {:ok, normalized_thread_id} <- normalize_internal_thread_id(thread_id),
          %Post{} = thread <-
            repo.one(
-             from post in Post,
+             from(post in Post,
                where:
                  post.id == ^normalized_thread_id and post.board_id == ^board.id and
                    is_nil(post.thread_id)
+             )
            ) do
       build_thread_view_cached(board, thread, config, last_posts, repo)
     else
@@ -105,21 +111,38 @@ defmodule Eirinchan.Posts.ThreadLookup do
     stats = thread_view_cache_stats(repo, board.id, thread.id)
 
     FragmentCache.fetch_or_store(thread_view_cache_key(thread, stats, last_posts, config), fn ->
-      replies =
-        repo.all(
-          from post in Post,
-            where: post.board_id == ^board.id and post.thread_id == ^thread.id,
-            order_by: [asc: post.inserted_at, asc: post.id]
-        )
-        |> repo.preload(:extra_files)
+      thread = repo.preload(thread, :extra_files)
 
-      build_thread_view(repo.preload(thread, :extra_files), replies, config, last_posts)
+      short? =
+        is_integer(last_posts) and last_posts > 0 and stats.reply_count >= config.noko50_min and
+          thread.cached_reply_count == stats.reply_count and is_integer(thread.cached_image_count)
+
+      query =
+        from(p in Post,
+          where: p.board_id == ^board.id and p.thread_id == ^thread.id,
+          order_by: [desc: p.inserted_at, desc: p.id]
+        )
+
+      query = if short?, do: from(p in query, limit: ^last_posts), else: query
+      replies = repo.all(query) |> repo.preload(:extra_files) |> Enum.reverse()
+
+      images =
+        if short?,
+          do: max(thread.cached_image_count - post_image_count(thread), 0),
+          else: Enum.sum(Enum.map(replies, &post_image_count/1))
+
+      build_thread_view(thread, replies, config, last_posts, stats.reply_count, images)
     end)
   end
 
-  defp build_thread_view(thread, replies, config, last_posts) do
-    reply_image_count = Enum.sum(Enum.map(replies, &post_image_count/1))
-    total_reply_count = length(replies)
+  defp build_thread_view(
+         thread,
+         replies,
+         config,
+         last_posts,
+         total_reply_count,
+         reply_image_count
+       ) do
     has_noko50 = total_reply_count >= config.noko50_min
 
     shown_replies =
@@ -151,19 +174,21 @@ defmodule Eirinchan.Posts.ThreadLookup do
 
   defp thread_view_cache_stats(repo, board_id, thread_id) do
     repo.one(
-      from post in Post,
+      from(post in Post,
         where: post.board_id == ^board_id and post.thread_id == ^thread_id,
         select: %{reply_count: count(post.id), latest_updated_at: max(post.updated_at)}
+      )
     ) || %{reply_count: 0, latest_updated_at: nil}
   end
 
   defp thread_view_cache_key(thread, stats, last_posts, config) do
     {
-      :thread_view,
-      thread.id,
+      {:thread_data, thread.id},
+      :view,
       last_posts,
       config.noko50_min,
       config.noko50_count,
+      thread.inserted_at,
       thread.updated_at,
       thread.bump_at,
       stats.reply_count,
@@ -190,9 +215,10 @@ defmodule Eirinchan.Posts.ThreadLookup do
     with {:ok, thread_id} <- normalize_internal_thread_id(thread_param),
          %Post{} = thread <-
            repo.one(
-             from post in Post,
+             from(post in Post,
                where:
                  post.id == ^thread_id and post.board_id == ^board.id and is_nil(post.thread_id)
+             )
            ) do
       {:ok, thread}
     else
@@ -216,25 +242,28 @@ defmodule Eirinchan.Posts.ThreadLookup do
 
   defp fetch_thread_record(repo, board, normalized_thread_id) do
     repo.one(
-      from post in Post,
+      from(post in Post,
         where:
           post.public_id == ^normalized_thread_id and post.board_id == ^board.id and
             is_nil(post.thread_id)
+      )
     ) ||
       repo.one(
-        from post in Post,
+        from(post in Post,
           where:
             post.id == ^normalized_thread_id and post.board_id == ^board.id and
               is_nil(post.thread_id)
+        )
       )
   end
 
   defp load_thread_posts(board, %Post{} = thread, repo) do
     replies =
       repo.all(
-        from post in Post,
+        from(post in Post,
           where: post.board_id == ^board.id and post.thread_id == ^thread.id,
           order_by: [asc: post.inserted_at, asc: post.id]
+        )
       )
       |> repo.preload(:extra_files)
 

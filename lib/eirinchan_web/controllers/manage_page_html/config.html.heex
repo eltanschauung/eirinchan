@@ -9,6 +9,7 @@
   <form action={~p"/manage/config/browser"} method="post">
     <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
     <input type="hidden" name="_method" value="patch" />
+    <input type="hidden" name="revision" value={assigns[:revision] || Eirinchan.Settings.revision(@config_json)} />
     <label for="config_json">JSON</label>
     <textarea id="config_json" name="config_json" rows="24" cols="100"><%= @config_json %></textarea>
     <button type="submit">Save Instance Config</button>

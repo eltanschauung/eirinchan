@@ -21,10 +21,10 @@ defmodule Eirinchan.Posts do
   alias Eirinchan.Posts.Pruning, as: PostsPruning
   alias Eirinchan.Pagination
   alias Eirinchan.Repo
+  alias Eirinchan.Posts.Search
   alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias Eirinchan.ThreadPaths
-  alias Eirinchan.Uploads
   alias Eirinchan.LogSystem
   alias Eirinchan.ModerationLog
   alias EirinchanWeb.FragmentCache
@@ -137,11 +137,10 @@ defmodule Eirinchan.Posts do
          %Post{} = post <- get_post_record(repo, board, normalized_post_id),
          :ok <- validate_delete_password(post, password),
          :ok <- validate_public_delete_age(post, config),
-         file_paths <- post_delete_file_paths(post, repo),
-         {:ok, _deleted_post} <- repo.delete(post) do
+         {:ok, removal} <- Eirinchan.Posts.MediaCleanup.delete(post, repo) do
       _ = maybe_recalculate_thread_bump_after_delete(post, config, repo)
       _ = sync_thread_metrics(board, post.thread_id, repo: repo)
-      Enum.each(file_paths, &Uploads.remove/1)
+      Eirinchan.Posts.MediaCleanup.remove(removal, repo)
 
       result =
         if is_nil(post.thread_id) do
@@ -729,36 +728,7 @@ defmodule Eirinchan.Posts do
   @spec search_posts(BoardRecord.t(), String.t(), keyword()) ::
           {:ok, [Post.t()]} | {:query_too_broad | :query_too_complex, [Post.t()]}
   def search_posts(%BoardRecord{} = board, phrase, opts \\ []) do
-    repo = Keyword.get(opts, :repo, Repo)
-    limit = Keyword.get(opts, :limit, 100)
-    max_terms = Config.positive_integer(Keyword.get(opts, :max_terms), 12)
-    {query_text, filters} = extract_search_query_parts(phrase)
-
-    cond do
-      search_query_too_broad?(query_text, filters) ->
-        {:query_too_broad, []}
-
-      search_term_count(query_text, filters) > max_terms ->
-        {:query_too_complex, []}
-
-      true ->
-        posts =
-          from(post in Post,
-            where: post.board_id == ^board.id,
-            order_by: [desc: post.inserted_at, desc: post.id],
-            limit: ^limit
-          )
-          |> apply_search_text(query_text)
-          |> apply_search_filters(filters)
-          |> repo.all()
-          |> repo.preload([:board, :thread])
-
-        if length(posts) == limit do
-          {:query_too_broad, posts}
-        else
-          {:ok, posts}
-        end
-    end
+    Search.for_board(board, phrase, opts)
   end
 
   @spec list_cites_for_post(Post.t() | integer(), keyword()) :: [Cite.t()]
@@ -1175,14 +1145,14 @@ defmodule Eirinchan.Posts do
   @spec find_thread_page(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, pos_integer()} | {:error, :not_found}
   def find_thread_page(%BoardRecord{} = board, thread_id, opts \\ []) do
-    opts = Keyword.put_new(opts, :config, Config.compose())
+    opts = Keyword.put_new_lazy(opts, :config, &Config.compose/0)
     PostsThreadLookup.find_thread_page(board, thread_id, opts)
   end
 
   @spec get_thread_view(BoardRecord.t(), String.t() | integer(), keyword()) ::
           {:ok, map()} | {:error, :not_found}
   def get_thread_view(%BoardRecord{} = board, thread_id, opts \\ []) do
-    opts = Keyword.put_new(opts, :config, Config.compose())
+    opts = Keyword.put_new_lazy(opts, :config, &Config.compose/0)
     PostsThreadLookup.get_thread_view(board, thread_id, opts)
   end
 
@@ -1313,39 +1283,61 @@ defmodule Eirinchan.Posts do
   defp build_thread_summaries(threads, board, config, repo, opts) do
     include_replies = Keyword.get(opts, :include_replies, true)
 
-    Enum.map(threads, fn thread ->
-      stats = thread_summary_stats(thread)
-      preview_count = if include_replies, do: thread_preview_count(thread, config), else: 0
+    entries =
+      Enum.map(threads, fn thread ->
+        stats = thread_summary_stats(thread)
+        limit = if include_replies, do: thread_preview_count(thread, config), else: 0
+        key = thread_preview_key(thread, stats, limit)
+        {key, {thread, stats, limit}}
+      end)
 
-      FragmentCache.fetch_or_store(
-        thread_summary_cache_key(thread, stats, preview_count, include_replies, config),
-        fn ->
-          replies =
-            if include_replies do
-              fetch_preview_replies(repo, board.id, thread.id, preview_count)
-            else
-              []
-            end
+    by_key = Map.new(entries)
 
-          build_thread_summary(thread, replies, stats, config)
-        end
-      )
+    previews =
+      FragmentCache.fetch_many(Map.keys(by_key), fn keys ->
+        missing = Map.take(by_key, keys)
+        replies = preview_replies(repo, board.id, Map.values(missing))
+
+        Map.new(missing, fn {key, {thread, _stats, limit}} ->
+          tail = Map.get(replies, thread.id, []) |> Enum.take(limit) |> Enum.reverse()
+          {key, tail}
+        end)
+      end)
+
+    # The board query already returned current OP metadata. Only reuse the
+    # replies, including when an import updates flags without touching timestamps.
+    Enum.map(entries, fn {key, {thread, stats, _limit}} ->
+      build_thread_summary(thread, Map.fetch!(previews, key), stats, config)
     end)
   end
 
-  defp fetch_preview_replies(repo, board_id, thread_id, preview_count)
-       when is_integer(preview_count) and preview_count > 0 do
-    repo.all(
-      from post in Post,
-        where: post.board_id == ^board_id and post.thread_id == ^thread_id,
-        order_by: [desc: post.inserted_at, desc: post.id],
-        limit: ^preview_count
-    )
-    |> repo.preload(:extra_files)
-    |> Enum.reverse()
-  end
+  defp preview_replies(repo, board_id, entries) do
+    ids = for {thread, _, n} <- entries, n > 0, do: thread.id
 
-  defp fetch_preview_replies(_repo, _board_id, _thread_id, _preview_count), do: []
+    if ids == [] do
+      %{}
+    else
+      count = entries |> Enum.map(&elem(&1, 2)) |> Enum.max()
+
+      tail =
+        from(p in Post,
+          where: p.board_id == ^board_id and p.thread_id == parent_as(:target).thread_id,
+          order_by: [desc: p.inserted_at, desc: p.id],
+          limit: ^count
+        )
+
+      from(t in fragment("SELECT unnest(?) AS thread_id", type(^ids, {:array, :id})),
+        as: :target,
+        inner_lateral_join: r in subquery(tail),
+        on: true,
+        order_by: [desc: r.inserted_at, desc: r.id],
+        select: r
+      )
+      |> repo.all()
+      |> repo.preload(:extra_files)
+      |> Enum.group_by(& &1.thread_id)
+    end
+  end
 
   defp build_thread_summary(thread, replies, stats, config) do
     reply_count = stats.reply_count
@@ -1370,14 +1362,12 @@ defmodule Eirinchan.Posts do
     }
   end
 
-  defp thread_summary_cache_key(thread, stats, preview_count, include_replies, config) do
+  defp thread_preview_key(thread, stats, preview_count) do
     {
-      :thread_summary,
-      thread.id,
-      include_replies,
+      {:thread_data, thread.id},
+      :preview,
       preview_count,
-      config.noko50_min,
-      config.noko50_count,
+      thread.inserted_at,
       thread.updated_at,
       thread.bump_at,
       stats.reply_count,
@@ -1463,49 +1453,6 @@ defmodule Eirinchan.Posts do
       last_reply_at: stats.last_reply_at,
       image_count: stats.primary_images + extra_image_count
     }
-  end
-
-  defp post_delete_file_paths(%Post{thread_id: nil, id: thread_id} = thread, repo) do
-    reply_paths =
-      repo.all(
-        from post in Post,
-          where: post.thread_id == ^thread_id,
-          select: {post.file_path, post.thumb_path}
-      )
-
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          join: post in Post,
-          on: post_file.post_id == post.id,
-          where: post.id == ^thread_id or post.thread_id == ^thread_id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      thread.file_path,
-      thread.thumb_path
-      | Enum.flat_map(reply_paths ++ extra_paths, fn {file_path, thumb_path} ->
-          [file_path, thumb_path]
-        end)
-    ]
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp post_delete_file_paths(%Post{} = post, repo) do
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          where: post_file.post_id == ^post.id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      post.file_path,
-      post.thumb_path
-      | Enum.flat_map(extra_paths, fn {file_path, thumb_path} -> [file_path, thumb_path] end)
-    ]
-    |> Enum.reject(&is_nil/1)
   end
 
   defp image_count(post), do: if(image_post?(post), do: 1, else: 0)
@@ -1604,81 +1551,6 @@ defmodule Eirinchan.Posts do
     end
   end
 
-  defp extract_search_query_parts(value) do
-    pattern = ~r/(^|\s)(\w+):("(.*)?"|[^\s]*)/u
-
-    Regex.scan(pattern, value, capture: :all_but_first)
-    |> Enum.reduce({value, %{}}, fn captures, {current, filters} ->
-      [prefix, name, raw_value | rest] = captures
-      quoted_value = List.first(rest)
-      filter_name = String.downcase(name)
-      filter_value = if quoted_value not in [nil, ""], do: quoted_value, else: raw_value
-
-      if filter_name in ["id", "thread", "subject", "name"] do
-        {
-          current
-          |> String.replace(prefix <> name <> ":" <> raw_value, prefix, global: false)
-          |> String.trim(),
-          Map.put(filters, filter_name, String.trim(filter_value))
-        }
-      else
-        {current, filters}
-      end
-    end)
-  end
-
-  defp search_query_too_broad?(query_text, filters) do
-    filters == %{} and not Regex.match?(~r/[^*^\s]/u, query_text || "")
-  end
-
-  defp search_term_count(query_text, filters) do
-    [query_text | Map.values(filters)]
-    |> Enum.flat_map(&tokenize_search_terms/1)
-    |> Enum.count(&(String.trim(&1) != ""))
-  end
-
-  defp apply_search_text(query, nil), do: query
-  defp apply_search_text(query, ""), do: query
-
-  defp apply_search_text(query, value) do
-    Enum.reduce(search_patterns(value), query, fn pattern, scoped_query ->
-      from post in scoped_query, where: ilike(post.body, ^pattern)
-    end)
-  end
-
-  defp apply_search_filters(query, filters) do
-    Enum.reduce(filters, query, fn
-      {"id", value}, scoped_query ->
-        case Integer.parse(value) do
-          {public_id, ""} -> from post in scoped_query, where: post.public_id == ^public_id
-          _ -> scoped_query
-        end
-
-      {"thread", value}, scoped_query ->
-        case Integer.parse(value) do
-          {thread_public_id, ""} ->
-            from post in scoped_query,
-              left_join: thread in Post,
-              on: thread.id == coalesce(post.thread_id, post.id),
-              where: thread.public_id == ^thread_public_id
-
-          _ ->
-            scoped_query
-        end
-
-      {"subject", value}, scoped_query ->
-        from post in scoped_query,
-          where: fragment("lower(coalesce(?, '')) = lower(?)", post.subject, ^value)
-
-      {"name", value}, scoped_query ->
-        from post in scoped_query,
-          where: fragment("lower(coalesce(?, '')) = lower(?)", post.name, ^value)
-
-      {_unknown, _value}, scoped_query ->
-        scoped_query
-    end)
-  end
-
   defp parse_search_filter(term) do
     case Regex.run(~r/^(id|thread|subject|name):(.*)$/u, term, capture: :all_but_first) do
       ["id", id] ->
@@ -1705,51 +1577,18 @@ defmodule Eirinchan.Posts do
   end
 
   defp apply_field_search(query, field_name, value) do
-    Enum.reduce(search_patterns(value), query, fn pattern, scoped_query ->
+    Enum.reduce(Search.patterns(value), query, fn pattern, scoped_query ->
       from post in scoped_query, where: ilike(field(post, ^field_name), ^pattern)
     end)
   end
 
   defp apply_generic_search(query, value) do
-    Enum.reduce(search_patterns(value), query, fn pattern, scoped_query ->
+    Enum.reduce(Search.patterns(value), query, fn pattern, scoped_query ->
       from post in scoped_query,
         where:
           ilike(post.body, ^pattern) or ilike(post.subject, ^pattern) or
             ilike(post.name, ^pattern)
     end)
-  end
-
-  defp search_patterns(value) do
-    value
-    |> tokenize_search_terms()
-    |> Enum.map(&wildcard_pattern/1)
-  end
-
-  defp tokenize_search_terms(value) do
-    matches = Regex.scan(~r/"([^\"]+)"|(\S+)/u, value, capture: :all_but_first)
-
-    terms =
-      Enum.map(matches, fn captures ->
-        Enum.find(captures, &(&1 not in [nil, ""]))
-      end)
-
-    if terms == [] do
-      [String.trim(value)]
-    else
-      Enum.reject(terms, &(&1 == ""))
-    end
-  end
-
-  defp wildcard_pattern(term) do
-    escaped =
-      term
-      |> String.replace("\\", "\\\\")
-      |> String.replace("%", "\\%")
-      |> String.replace("_", "\\_")
-      |> String.replace("*", "%")
-      |> String.replace("?", "_")
-
-    "%#{escaped}%"
   end
 
   defp validate_delete_password(%Post{} = post, provided_password),

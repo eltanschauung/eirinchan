@@ -19,6 +19,42 @@ defmodule Eirinchan.Build do
 
   @environment Application.compile_env(:eirinchan, :environment)
 
+  # The database queue is the durable handoff. Its jobs become visible with
+  # the post. Filesystem dispatch must wait for a successful commit.
+  def stage_post(board, post, config, repo) do
+    if database_queue?(config) do
+      opts = [config: config, repo: repo]
+      with {:ok, _} <- BuildQueue.enqueue_thread(board, post.thread_id || post.id, opts),
+           {:ok, _} <- BuildQueue.enqueue_indexes(board, opts), do: :ok
+    else
+      :ok
+    end
+  end
+
+  def publish_post(board, post, config, repo) do
+    if database_queue?(config), do: invalidate(post.thread_id || post.id)
+    cond do
+      not database_queue?(config) -> rebuild_after_post(board, post, config: config, repo: repo)
+      config.generation_strategy == "defer" -> :ok
+      true -> drain_async(board, config, repo)
+    end
+  end
+
+  defp database_queue?(config) do
+    config.generation_strategy != "build_on_load" and config.queue.enabled == "db"
+  end
+
+  def recover_pending do
+    instance = Eirinchan.Settings.current_instance_config()
+    for board <- Boards.list_boards() do
+      config = Eirinchan.Runtime.Config.compose(nil, instance, board.config_overrides,
+        board: BoardRecord.to_board(board))
+      if config.generation_strategy == "immediate" do
+        process_pending(board: board, config: config, follow_up: true)
+      end
+    end
+  end
+
   @spec rebuild_after_post(BoardRecord.t(), Eirinchan.Posts.Post.t(), keyword()) ::
           :ok | {:error, term()}
   def rebuild_after_post(%BoardRecord{} = board, post, opts \\ []) do
@@ -44,8 +80,9 @@ defmodule Eirinchan.Build do
   @spec rebuild_after_delete(BoardRecord.t(), tuple(), keyword()) :: :ok | {:error, term()}
   def rebuild_after_delete(%BoardRecord{} = board, {:thread, thread}, opts) do
     config = Keyword.fetch!(opts, :config)
-    repo = Keyword.get(opts, :repo)
+    repo = Keyword.get(opts, :repo) || Repo
 
+    invalidate(thread.id)
     remove_thread_outputs(board, thread, config)
     dispatch(board, :indexes, config: config, repo: repo)
   end
@@ -96,42 +133,59 @@ defmodule Eirinchan.Build do
     config = Keyword.fetch!(opts, :config)
     thread_builder = Keyword.get(opts, :thread_builder, &build_thread/3)
     index_builder = Keyword.get(opts, :index_builder, &build_indexes/2)
-    jobs = BuildQueue.list_pending(repo: repo, board_id: board && board.id)
+    queue = [repo: repo, config: config, board_id: board && board.id]
 
-    Enum.reduce(jobs, %{processed: 0, failed: 0}, fn job, acc ->
-      if board && job.board_id != board.id do
-        acc
-      else
-        current_board =
-          board ||
-            (repo || Eirinchan.Repo).get(Eirinchan.Boards.BoardRecord, job.board_id)
+    builder = fn running ->
+      current = board || repo.get(BoardRecord, running.board_id)
 
-        {:ok, running_job} = BuildQueue.mark_running(job, repo: repo)
-
-        result =
-          case running_job.kind do
-            "thread" ->
-              thread_builder.(current_board, running_job.thread_id, config: config, repo: repo)
-
-            "indexes" ->
-              index_builder.(current_board, config: config, repo: repo)
-          end
-
-        case result do
-          :ok ->
-            _ = BuildQueue.mark_done(running_job, repo: repo)
-            %{acc | processed: acc.processed + 1}
-
-          {:ok, _value} ->
-            _ = BuildQueue.mark_done(running_job, repo: repo)
-            %{acc | processed: acc.processed + 1}
-
-          error ->
-            _ = BuildQueue.mark_failed(running_job, error, repo: repo, config: config)
-            %{acc | failed: acc.failed + 1}
-        end
+      case running.kind do
+        "thread" -> thread_builder.(current, running.thread_id, config: config, repo: repo)
+        "indexes" -> index_builder.(current, config: config, repo: repo)
       end
+    end
+
+    BuildQueue.list_pending(queue)
+    |> Enum.reduce(%{processed: 0, failed: 0}, fn job, counts ->
+      run_job(job, queue, builder, counts, Keyword.get(opts, :follow_up, false))
     end)
+  end
+
+  defp run_job(job, queue, builder, counts, follow_up) do
+    case BuildQueue.mark_running(job, queue) do
+      {:ok, running} ->
+        case execute_job(running, queue, builder) do
+          {:ok, %{status: "pending"} = next} when follow_up ->
+            # A concurrent submitter may already have drained the queue while
+            # we held the claim. Give the newer snapshot one pass immediately.
+            run_job(next, queue, builder, %{counts | processed: counts.processed + 1}, false)
+
+          {:ok, _} -> %{counts | processed: counts.processed + 1}
+          _ -> %{counts | failed: counts.failed + 1}
+        end
+
+      {:error, :already_claimed} -> counts
+      _ -> %{counts | failed: counts.failed + 1}
+    end
+  end
+
+  defp execute_job(running, queue, builder) do
+    result =
+      try do
+        builder.(running)
+      rescue
+        error -> {:error, error.__struct__}
+      catch
+        kind, _ -> {:error, kind}
+      end
+
+    if result == :ok or match?({:ok, _}, result) do
+      BuildQueue.mark_done(running, queue)
+    else
+      case BuildQueue.mark_failed(running, result, queue) do
+        {:ok, _} -> {:error, :build_failed}
+        error -> error
+      end
+    end
   end
 
   @spec build_thread(BoardRecord.t(), integer(), keyword()) :: :ok | {:error, term()}
@@ -161,7 +215,7 @@ defmodule Eirinchan.Build do
 
               maybe_write_file(
                 json_output,
-                Jason.encode!(Api.thread_json(summary)),
+                Jason.encode!(Api.thread_json(summary, config)),
                 summary.last_modified,
                 config
               )
@@ -171,7 +225,6 @@ defmodule Eirinchan.Build do
 
           case result do
             :ok ->
-              FragmentCache.clear()
               :ok
 
             error ->
@@ -194,7 +247,6 @@ defmodule Eirinchan.Build do
     with :ok <- write_index_pages(board, page_data_list, config),
          :ok <- write_catalog_pages(board, config, repo),
          :ok <- write_api_pages(board, page_data_list, config) do
-      FragmentCache.clear()
       remove_stale_index_pages(board, first_page.total_pages, config)
     end
   end
@@ -282,7 +334,7 @@ defmodule Eirinchan.Build do
     per_page_results =
       Enum.reduce_while(page_data_list, :ok, fn page_data, :ok ->
         json_path = Path.join([board_root(), board.uri, "#{page_data.page - 1}.json"])
-        payload = Jason.encode!(Api.page_json(page_data))
+        payload = Jason.encode!(Api.page_json(page_data, config))
 
         case maybe_write_file(json_path, payload, page_last_modified(page_data), config) do
           :ok -> {:cont, :ok}
@@ -294,7 +346,7 @@ defmodule Eirinchan.Build do
          :ok <-
            maybe_write_file(
              Path.join([board_root(), board.uri, "catalog.json"]),
-             Jason.encode!(Api.catalog_json(page_data_list)),
+             Jason.encode!(Api.catalog_json(page_data_list, config: config)),
              pages_last_modified(page_data_list),
              config
            ) do
@@ -307,9 +359,19 @@ defmodule Eirinchan.Build do
     end
   end
 
+  # Fragment validators may include references to posts on other boards.
+  # Retain all unrelated data, stats snapshots and announcement entries.
+  defp invalidate(thread_id) do
+    FragmentCache.delete_namespaces([
+      {:thread_data, thread_id}, :board_fragment_md5, :thread_fragment_md5,
+      :recent_theme_content, :recent_theme_stats, :recent_theme_public_boards
+    ])
+  end
+
   defp dispatch(board, {:thread_and_indexes, thread_id}, opts) do
+    invalidate(thread_id)
     config = Keyword.fetch!(opts, :config)
-    repo = Keyword.get(opts, :repo)
+    repo = Keyword.get(opts, :repo) || Repo
 
     case config.generation_strategy do
       "defer" ->
@@ -333,7 +395,7 @@ defmodule Eirinchan.Build do
 
   defp dispatch(board, :indexes, opts) do
     config = Keyword.fetch!(opts, :config)
-    repo = Keyword.get(opts, :repo)
+    repo = Keyword.get(opts, :repo) || Repo
 
     case config.generation_strategy do
       "defer" ->
@@ -355,7 +417,7 @@ defmodule Eirinchan.Build do
   defp drain_async(board, config, repo) do
     run_async(fn ->
       Locking.with_exclusive_lock(config, "build_drain:#{board.id}", fn ->
-        process_pending(board: board, config: config, repo: repo)
+        process_pending(board: board, config: config, repo: repo, follow_up: true)
       end)
     end)
   end

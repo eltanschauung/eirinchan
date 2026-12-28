@@ -22,6 +22,7 @@ defmodule EirinchanWeb.Plugs.AccessLogTest do
     |> put_req_header("user-agent", "Test Browser")
     |> get("/api/boards.json?token=top-secret")
 
+    assert %{writes: 1} = AccessLog.stats()
     [line] = File.read!(path) |> String.split("\n", trim: true)
     [host | _] = String.split(line, " ")
 
@@ -60,6 +61,7 @@ defmodule EirinchanWeb.Plugs.AccessLogTest do
     |> AccessLogPlug.call([])
     |> send_resp(500, "error")
 
+    assert %{writes: 1} = AccessLog.stats()
     assert File.read!(path) =~ ~s|"POST /api/you-markers/bant HTTP/1.1" 500|
   end
 
@@ -75,6 +77,16 @@ defmodule EirinchanWeb.Plugs.AccessLogTest do
     assert line =~ ~s|client-id - - [14/Jul/2026:12:34:56 +0000]|
     assert String.split(line, "\n", trim: true) |> length() == 1
     refute line =~ "forged"
+  end
+
+  test "retention preserves queued writes across multiple batches", %{path: path} do
+    old = "old [06/Jul/2026:23:59:59 +0000]\n"
+    :ok = AccessLog.write(String.duplicate(old, 2048))
+    request = :gen_server.send_request(AccessLog, {:purge_older_than, ~U[2026-07-07 00:00:00Z]})
+    for id <- 1..40, do: assert(:ok == AccessLog.enqueue("keep #{id}\n"))
+    assert {:reply, {:ok, 2048}} = :gen_server.wait_response(request, 5000)
+    assert %{writes: 41, dropped: 0} = AccessLog.stats()
+    assert File.read!(path) == Enum.map_join(1..40, &"keep #{&1}\n")
   end
 
   test "weekly purge removes only records older than the cutoff", %{path: path} do

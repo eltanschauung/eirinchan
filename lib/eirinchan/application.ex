@@ -49,7 +49,9 @@ defmodule Eirinchan.Application do
   end
 
   defp access_list_pruner do
-    if Application.get_env(:eirinchan, :start_maintenance_worker, true),
+    default = Application.get_env(:eirinchan, :start_maintenance_worker, true)
+
+    if Application.get_env(:eirinchan, :start_access_list_pruner, default),
       do: Eirinchan.AccessListPruner
   end
 
@@ -63,7 +65,9 @@ defmodule Eirinchan.Application do
   end
 
   defp minecraft_player_count_worker do
-    if Application.get_env(:eirinchan, :start_global_message_refresh_worker, true),
+    default = Application.get_env(:eirinchan, :start_global_message_refresh_worker, true)
+
+    if Application.get_env(:eirinchan, :start_minecraft_player_count, default),
       do: Eirinchan.MinecraftPlayerCount
   end
 

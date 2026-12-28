@@ -50,11 +50,7 @@ defmodule Eirinchan.FlagsConfig do
           Map.put(acc, key, normalized_value(key, params, user_flags))
         end)
 
-      config =
-        Settings.current_instance_config()
-        |> Map.merge(overrides)
-
-      case Settings.persist_instance_config(config) do
+      case Settings.patch(overrides) do
         :ok -> {:ok, overrides}
         {:error, reason} -> {:error, reason}
       end

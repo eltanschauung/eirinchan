@@ -6,6 +6,7 @@ defmodule Eirinchan.Ban24FailureRepo do
   defdelegate preload(value, preloads, opts), to: Repo
   defdelegate one(query), to: Repo
   defdelegate all(query), to: Repo
+  defdelegate insert_all(table, rows, opts), to: Repo
   defdelegate transaction(fun), to: Repo
   defdelegate rollback(reason), to: Repo
 

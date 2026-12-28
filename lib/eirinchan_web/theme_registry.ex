@@ -1,5 +1,6 @@
 defmodule EirinchanWeb.ThemeRegistry do
-  @moduledoc false
+  @moduledoc "Browser stylesheets and per-board style preferences."
+
 
   alias Eirinchan.Settings
 
@@ -75,6 +76,21 @@ defmodule EirinchanWeb.ThemeRegistry do
     "shadow" => %{label: "Westopolis", stylesheet: "/stylesheets/shadow.css"},
     "tomorrow" => %{label: "Tomorrow", stylesheet: "/stylesheets/tomorrow.css"}
   }
+
+  def board_preferences(value) when is_binary(value) do
+    decoded_value =
+      case URI.decode(value) do
+        ^value -> value
+        decoded -> decoded
+      end
+
+    case Jason.decode(decoded_value) do
+      {:ok, %{} = decoded} -> decoded
+      _ -> %{}
+    end
+  end
+
+  def board_preferences(_value), do: %{}
 
   def all, do: theme_entries(themes())
 

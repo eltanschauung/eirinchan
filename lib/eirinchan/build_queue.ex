@@ -36,6 +36,8 @@ defmodule Eirinchan.BuildQueue do
     end
   end
 
+  @lease_seconds 900
+
   def list_pending(opts \\ []) do
     case driver(opts) do
       "fs" ->
@@ -49,17 +51,20 @@ defmodule Eirinchan.BuildQueue do
         board_id = Keyword.get(opts, :board_id)
         now = DateTime.utc_now()
 
+        cutoff = DateTime.add(now, -@lease_seconds)
+
         query =
-          from job in Job,
+          from(job in Job,
             where:
-              job.status == "pending" and
-                (is_nil(job.available_at) or job.available_at <= ^now),
+              (job.status == "pending" and (is_nil(job.available_at) or job.available_at <= ^now)) or
+                (job.status == "running" and (is_nil(job.started_at) or job.started_at < ^cutoff)),
             order_by: [asc: job.inserted_at, asc: job.id]
+          )
 
         query =
           case board_id do
             nil -> query
-            _ -> from job in query, where: job.board_id == ^board_id
+            _ -> from(job in query, where: job.board_id == ^board_id)
           end
 
         repo.all(query)
@@ -89,7 +94,7 @@ defmodule Eirinchan.BuildQueue do
 
       _ ->
         repo = Keyword.get(opts, :repo, Repo)
-        job |> Job.done_changeset() |> repo.update()
+        finish(repo, job, &Job.done_changeset/1)
     end
   end
 
@@ -97,8 +102,40 @@ defmodule Eirinchan.BuildQueue do
     repo = Keyword.get(opts, :repo, Repo)
 
     case driver(opts) do
-      driver when driver in ["fs", "none"] -> {:ok, %{job | status: "running"}}
-      _ -> job |> Job.running_changeset() |> repo.update()
+      "none" ->
+        {:ok, %{job | status: "running"}}
+
+      "fs" ->
+        with {:ok, path} <- validated_fs_job_path(job, queue_config(opts)),
+             claimed = fresh_claim_path(Path.dirname(path)),
+             :ok <- File.rename(path, claimed),
+             :ok <- File.touch(claimed) do
+          {:ok, %{job | status: "running", driver_meta: %{job.driver_meta | path: claimed}}}
+        end
+
+      _ ->
+        now = DateTime.utc_now()
+
+        # Only the owner of this exact expired lease may count the lost
+        # attempt. A fresh claim can never be completed by an older worker.
+        if job.status == "running" and
+             (is_nil(job.started_at) or DateTime.diff(now, job.started_at) >= @lease_seconds) do
+          mark_failed(job, :lease_expired, opts)
+        end
+
+        query =
+          from(j in Job,
+            where: j.id == ^job.id and j.status == "pending" and
+              (is_nil(j.available_at) or j.available_at <= ^now),
+            select: j
+          )
+
+        case repo.update_all(query,
+               set: [status: "running", started_at: now, available_at: nil, last_error: nil]
+             ) do
+          {1, [claimed]} -> {:ok, claimed}
+          _ -> {:error, :already_claimed}
+        end
     end
   end
 
@@ -120,101 +157,50 @@ defmodule Eirinchan.BuildQueue do
         {:ok, failed_job(job, reason, max_attempts)}
 
       _ ->
-        job
-        |> Job.failed_changeset(reason, max_attempts)
-        |> repo.update()
+        finish(repo, job, &Job.failed_changeset(&1, reason, max_attempts))
     end
+  end
+
+  # During a claim, available_at records a newer request. Finish under a
+  # row lock so an enqueue racing this transition cannot be lost.
+  defp finish(repo, job, changeset) do
+    repo.transaction(fn ->
+      current = repo.one(from(j in Job, where: j.id == ^job.id, lock: "FOR UPDATE"))
+
+      cond do
+        is_nil(current) or current.status != "running" or current.started_at != job.started_at ->
+          repo.rollback(:stale_claim)
+
+        current.available_at ->
+          current
+          |> Ecto.Changeset.change(status: "pending", started_at: nil, attempts: 0)
+          |> repo.update!()
+
+        true ->
+          current |> changeset.() |> repo.update!()
+      end
+    end)
   end
 
   defp enqueue_pending(payload, opts) do
-    if pending_exists?(payload, opts) do
-      {:ok,
-       %Job{
-         board_id: payload.board_id,
-         kind: payload.kind,
-         thread_id: payload[:thread_id],
-         status: "pending"
-       }}
+    if driver(opts) == "fs" do
+      case Enum.find(list_pending_fs(opts), &matches_payload?(&1, payload)) do
+        nil -> enqueue_fs(payload, opts)
+        job -> {:ok, job}
+      end
     else
-      do_enqueue_pending(payload, opts)
-    end
-  end
+      repo = Keyword.get(opts, :repo, Repo)
+      now = DateTime.utc_now()
 
-  defp do_enqueue_pending(payload, opts) do
-    case driver(opts) do
-      "fs" ->
-        enqueue_fs(payload, opts)
-
-      _ ->
-        repo = Keyword.get(opts, :repo, Repo)
-
-        result =
-          %Job{}
-          |> Job.changeset(%{
-            board_id: payload.board_id,
-            kind: payload.kind,
-            thread_id: payload[:thread_id]
-          })
-          |> repo.insert()
-
-        case result do
-          {:error, _changeset} = error -> find_active_job(payload, repo) || error
-          success -> success
-        end
-    end
-  end
-
-  defp pending_exists?(payload, opts) do
-    case driver(opts) do
-      "fs" ->
-        opts
-        |> list_pending_fs()
-        |> Enum.any?(&matches_payload?(&1, payload))
-
-      "none" ->
-        false
-
-      _ ->
-        repo = Keyword.get(opts, :repo, Repo)
-        thread_id = Map.get(payload, :thread_id)
-
-        query =
-          from(
-            job in Job,
-            where:
-              job.board_id == ^payload.board_id and
-                job.kind == ^payload.kind and
-                job.status in ["pending", "running"]
-          )
-
-        query =
-          if is_nil(thread_id) do
-            from(job in query, where: is_nil(job.thread_id))
-          else
-            from(job in query, where: job.thread_id == ^thread_id)
-          end
-
-        repo.exists?(query)
-    end
-  end
-
-  defp find_active_job(payload, repo) do
-    thread_id = Map.get(payload, :thread_id)
-
-    query =
-      from job in Job,
-        where:
-          job.board_id == ^payload.board_id and job.kind == ^payload.kind and
-            job.status in ["pending", "running"]
-
-    query =
-      if is_nil(thread_id),
-        do: from(job in query, where: is_nil(job.thread_id)),
-        else: from(job in query, where: job.thread_id == ^thread_id)
-
-    case repo.one(query) do
-      nil -> nil
-      job -> {:ok, job}
+      %Job{}
+      |> Job.changeset(payload)
+      |> repo.insert(
+        conflict_target:
+          {:unsafe_fragment,
+           "(board_id, kind, COALESCE(thread_id, -1)) WHERE status IN ('pending','running')"},
+        on_conflict: [set: [available_at: now]],
+        returning: true
+      )
     end
   end
 
@@ -234,8 +220,7 @@ defmodule Eirinchan.BuildQueue do
       Locking.with_exclusive_lock(lock_config(opts), "build_queue", fn ->
         payload
         |> Map.put(:inserted_at, DateTime.utc_now() |> DateTime.truncate(:microsecond))
-        |> Jason.encode!()
-        |> then(&File.write(path, &1))
+        |> then(&atomic_write_json(path, &1))
       end)
 
     case result do
@@ -261,6 +246,20 @@ defmodule Eirinchan.BuildQueue do
     root = queue_root(queue_config)
 
     if File.dir?(root) do
+      for path <- Path.wildcard(Path.join(root, "*.running")),
+          {:ok, %{type: :regular, mtime: at}} <- [File.lstat(path, time: :posix)],
+          at < System.system_time(:second) - @lease_seconds do
+        recovery = fresh_claim_path(root)
+
+        with %Job{} = job <- fs_job_from_path(path),
+             true <- is_nil(board_id) or job.board_id == board_id,
+             :ok <- File.rename(path, recovery),
+             :ok <- File.touch(recovery) do
+          recovered = %{job | driver_meta: %{job.driver_meta | path: recovery}}
+          mark_failed(recovered, :lease_expired, opts)
+        end
+      end
+
       root
       |> Path.join("*.json")
       |> Path.wildcard()
@@ -348,6 +347,10 @@ defmodule Eirinchan.BuildQueue do
     |> Path.expand(project_root())
   end
 
+  defp fresh_claim_path(root) do
+    Path.join(root, Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false) <> ".running")
+  end
+
   defp queue_filename do
     timestamp =
       System.system_time(:microsecond)
@@ -418,13 +421,17 @@ defmodule Eirinchan.BuildQueue do
 
   defp maybe_put_finished_at(payload, false, _now), do: Map.put(payload, "finished_at", nil)
 
-  defp maybe_archive_fs_failure(_path, false, _queue_config), do: :ok
+  defp maybe_archive_fs_failure(path, false, _queue_config) do
+    if Path.extname(path) == ".running",
+      do: File.rename(path, Path.rootname(path) <> ".json"),
+      else: :ok
+  end
 
   defp maybe_archive_fs_failure(path, true, queue_config) do
     failed_root = Path.join(queue_root(queue_config), "failed")
 
     with :ok <- File.mkdir_p(failed_root) do
-      File.rename(path, Path.join(failed_root, Path.basename(path)))
+      File.rename(path, Path.join(failed_root, Path.basename(Path.rootname(path)) <> ".json"))
     end
   end
 
@@ -433,7 +440,7 @@ defmodule Eirinchan.BuildQueue do
          expanded <- Path.expand(path),
          root <- queue_root(queue_config),
          true <- Path.dirname(expanded) == root,
-         ".json" <- Path.extname(expanded),
+         ext when ext in [".json", ".running"] <- Path.extname(expanded),
          {:ok, %File.Stat{type: :regular}} <- File.lstat(expanded) do
       {:ok, expanded}
     else

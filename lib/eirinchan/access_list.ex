@@ -31,14 +31,14 @@ defmodule Eirinchan.AccessList do
     cfg = config()
 
     if cfg.enabled do
-      IpMatching.match?(ip, entries(cfg))
+      allowed_for_posting?(ip)
     else
       true
     end
   end
 
   def allowed_for_posting?(ip) do
-    IpMatching.match?(ip, entries())
+    IpMatching.match?(ip, config().entries) or matching_entries(ip, Repo, [:ip]) != []
   end
 
   def most_recent_granted_at(ip) do
@@ -353,15 +353,16 @@ defmodule Eirinchan.AccessList do
   defp matching_entries(nil, _repo, _fields), do: []
 
   defp matching_entries(ip, repo, fields),
-    do: active_entries(repo, fields) |> Enum.filter(&IpMatching.match?(ip, [&1.ip]))
+    do: active_entries(repo, fields, IpMatching.candidates(ip, :ip)) |> Enum.filter(&IpMatching.match?(ip, [&1.ip]))
 
-  defp active_entries(repo, fields) do
+  defp active_entries(repo, fields, candidates \\ true) do
     now = DateTime.utc_now()
     cutoff = DateTime.add(now, -grant_ttl_hours() * 3600, :second)
     unused = DateTime.add(now, -12 * 3600, :second)
 
     repo.all(
       from e in IpAccessEntry,
+        where: ^candidates,
         where:
           fragment(
             "COALESCE(?, (? AT TIME ZONE current_setting('TimeZone')) AT TIME ZONE 'UTC')",

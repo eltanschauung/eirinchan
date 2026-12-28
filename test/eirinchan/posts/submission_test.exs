@@ -41,16 +41,15 @@ defmodule Eirinchan.Posts.SubmissionTest do
     refute_received :cleaned
   end
 
-  test "cleanup also runs if publication raises after commit", %{
+  test "committed posts succeed and clean up even when pruning raises", %{
     board: board,
     opts: opts,
     attrs: attrs
   } do
-    assert_raise RuntimeError, "synthetic failure", fn ->
+    assert {:ok, _, _} =
       Submission.create(board, attrs, opts[:config], opts, fn _, _, _, _ ->
         raise "synthetic failure"
       end)
-    end
 
     assert_received :prepared
     assert_received :cleaned

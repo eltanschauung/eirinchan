@@ -11,7 +11,7 @@ defmodule Eirinchan.Runtime do
     defaults = Keyword.get(opts, :defaults)
 
     instance_overrides =
-      Keyword.get(opts, :instance_overrides, Settings.current_instance_config())
+      Keyword.get_lazy(opts, :instance_overrides, &Settings.current_instance_config/0)
 
     request_host = Keyword.get(opts, :request_host)
 

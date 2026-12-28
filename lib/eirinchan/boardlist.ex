@@ -168,8 +168,7 @@ defmodule Eirinchan.Boardlist do
   end
 
   defp persist(groups) do
-    config = Settings.current_instance_config()
-    Settings.persist_instance_config(Map.put(config, :boardlist, groups))
+    Settings.patch(%{boardlist: groups})
   end
 
   defp normalize_variants_for_runtime(nil, boards),

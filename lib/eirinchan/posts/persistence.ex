@@ -3,6 +3,7 @@ defmodule Eirinchan.Posts.Persistence do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Eirinchan.Posts.SiteHooks
   alias Eirinchan.Antispam
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.PosterIds
@@ -77,8 +78,9 @@ defmodule Eirinchan.Posts.Persistence do
         {:ok, {:admission_rejected, reason}} ->
           {:error, reason}
 
-        {:ok, post} ->
+        {:ok, {post, removal}} ->
           Process.delete(cleanup_key)
+          Eirinchan.Posts.MediaCleanup.remove(removal, s.repo)
           {:ok, post}
 
         {:error, _} = error ->
@@ -93,7 +95,8 @@ defmodule Eirinchan.Posts.Persistence do
     with :ok <- reject_recent_duplicate_thread(board, s.thread, attrs, repo, config, s.now),
          :ok <- reject_recent_duplicate_post(board, attrs, repo, config, s.now),
          {:ok, locked} <- lock_board(board, repo),
-         {:ok, thread} <- lock_reply(s, after_insert) do
+         {:ok, thread} <- lock_reply(s, after_insert),
+         :ok <- Validation.confirm_upload(board, thread, attrs, config, repo) do
       case text_post_admission(locked, attrs, s.request, repo, config, s.upload?) do
         :ok -> write(%{s | board: locked, thread: thread}, after_insert, key)
         # Preserve browser abuse signals on refusal before any post mutation.
@@ -141,25 +144,29 @@ defmodule Eirinchan.Posts.Persistence do
          {:ok, post} <- maybe_assign_poster_id(post, attrs, repo, config),
          {:ok, post} <-
            store_uploads(board, post, Map.get(attrs, "__upload_entries__", []), repo, config, key),
+         :ok <- SiteHooks.record_post(post, config, repo),
          :ok <- store_citations(board, post, repo),
          :ok <- Eirinchan.AccessList.record_successful_post(grant, post, request, config, repo),
-         :ok <- finish_insert(s, post, after_insert) do
+         {:ok, removal} <- finish_insert(s, post, after_insert) do
       unless s.upload?, do: Antispam.log_post(board, attrs, request, repo: repo)
-      post
+      {post, removal}
     else
       {:error, reason} -> repo.rollback(reason)
     end
   end
 
   defp finish_insert(s, post, :submission) do
-    with :ok <- Reply.apply_effects(s.thread, s.attrs, s.config, s.repo, s.now) do
-      Posts.refresh_thread_metrics(s.thread || post, s.repo)
+    removal = Reply.apply_effects(s.thread, s.attrs, s.config, s.repo, s.now)
+    with :ok <- Posts.refresh_thread_metrics(s.thread || post, s.repo),
+         :ok <- Eirinchan.Build.stage_post(s.board, post, s.config, s.repo) do
+      {:ok, removal}
     end
   end
 
   defp finish_insert(s, post, callback) do
-    with :ok <- callback.() do
-      Posts.sync_thread_metrics(s.board, post.thread_id || post.id, repo: s.repo)
+    with :ok <- callback.(),
+         :ok <- Posts.sync_thread_metrics(s.board, post.thread_id || post.id, repo: s.repo) do
+      {:ok, []}
     end
   end
 
@@ -168,8 +175,7 @@ defmodule Eirinchan.Posts.Persistence do
   defp text_post_admission(board, attrs, request, repo, config, false) do
     # Duplicate and board locks are already held; upload admission only holds
     # this lock through its short check/insert transaction, never media work.
-    Antispam.lock_post_scope(repo)
-    Antispam.check_post(board, attrs, request, config, repo: repo)
+    Antispam.check_post(board, attrs, request, config, repo: repo, lock_for: :text)
   end
 
   defp insert_post(board, thread, attrs, repo, config, now) do

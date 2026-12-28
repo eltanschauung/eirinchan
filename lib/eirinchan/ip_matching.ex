@@ -1,6 +1,21 @@
 defmodule Eirinchan.IpMatching do
   @moduledoc false
 
+  import Ecto.Query, only: [dynamic: 2]
+
+  # Exact canonical IPv4 entries can be ruled out in SQL. Keep networks,
+  # alternate spellings and IPv6 for the same normalized matcher as before.
+  def candidates(ip, column) do
+    case normalize_ip(ip) do
+      {_, _, _, _} = address ->
+        exact = address |> :inet.ntoa() |> to_string()
+        dynamic([row], field(row, ^column) == ^exact or
+          fragment("? !~ '^(0|[1-9][0-9]{0,2})([.](0|[1-9][0-9]{0,2})){3}$'", field(row, ^column)))
+      _ ->
+        dynamic([row], not is_nil(field(row, ^column)))
+    end
+  end
+
   def match?(ip, entries) do
     Enum.any?(List.wrap(entries), &entry_match?(ip, &1))
   end
@@ -11,7 +26,8 @@ defmodule Eirinchan.IpMatching do
     if String.contains?(value, "/") do
       ip_in_cidr?(ip, value)
     else
-      normalize_ip(ip) == normalize_ip(value)
+      parsed = normalize_ip(ip)
+      not is_nil(parsed) and parsed == normalize_ip(value)
     end
   end
 

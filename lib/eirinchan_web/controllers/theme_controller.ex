@@ -28,7 +28,7 @@ defmodule EirinchanWeb.ThemeController do
         if board do
           board_themes =
             conn.cookies["board_themes"]
-            |> decode_board_themes_cookie()
+            |> ThemeRegistry.board_preferences()
             |> Map.put(board, selected_theme)
 
           put_resp_cookie(
@@ -58,21 +58,6 @@ defmodule EirinchanWeb.ThemeController do
       _other -> 365 * 86_400
     end
   end
-
-  defp decode_board_themes_cookie(value) when is_binary(value) do
-    decoded_value =
-      case URI.decode(value) do
-        ^value -> value
-        decoded -> decoded
-      end
-
-    case Jason.decode(decoded_value) do
-      {:ok, %{} = decoded} -> decoded
-      _ -> %{}
-    end
-  end
-
-  defp decode_board_themes_cookie(_value), do: %{}
 
   defp normalize_board(value) when is_binary(value) do
     value = String.trim(value)

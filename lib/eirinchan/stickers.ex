@@ -42,11 +42,15 @@ defmodule Eirinchan.Stickers do
          true <- is_list(decoded),
          normalized <- normalize_entries(decoded, nil),
          false <- is_nil(normalized),
-         config <-
-           Settings.current_instance_config()
-           |> Map.drop([:whalestickers, "whalestickers"])
-           |> Map.put(:stickers, normalized),
-         :ok <- Settings.persist_instance_config(config) do
+         :ok <-
+           Settings.modify(fn config ->
+             updated =
+               config
+               |> Map.drop([:whalestickers, "whalestickers"])
+               |> Map.put(:stickers, normalized)
+
+             {:ok, updated, :ok}
+           end) do
       {:ok, normalized}
     else
       {:error, %Jason.DecodeError{}} -> {:error, :invalid_json}

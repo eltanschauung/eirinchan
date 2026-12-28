@@ -286,7 +286,7 @@ defmodule EirinchanWeb.PublicShell do
         ])
     )
     |> Enum.reject(&(custom_code_script?(&1) and not allow_user_custom_code))
-    |> Enum.filter(&safe_script_url?/1)
+    |> Enum.filter(&EirinchanWeb.ScriptPath.allowed?/1)
     |> ensure_hide_threads()
     |> ensure_menu_framework()
     |> Enum.uniq()
@@ -380,7 +380,7 @@ defmodule EirinchanWeb.PublicShell do
 
   defp additional_javascript_url(config, script) do
     cond do
-      not safe_script_url?(script) ->
+      not EirinchanWeb.ScriptPath.allowed?(script) ->
         nil
 
       String.starts_with?(script, "/") ->
@@ -396,20 +396,6 @@ defmodule EirinchanWeb.PublicShell do
           String.ends_with?(base, "/") -> base <> script
           true -> base <> "/" <> script
         end
-    end
-  end
-
-  defp safe_script_url?(value) when is_binary(value) do
-    trimmed = String.trim(value)
-
-    cond do
-      trimmed == "" -> false
-      String.contains?(trimmed, ["\u0000", "\r", "\n", "\t"]) -> false
-      String.starts_with?(trimmed, ["javascript:", "data:"]) -> false
-      String.starts_with?(trimmed, ["http://", "https://", "//"]) -> false
-      String.starts_with?(trimmed, "/") -> true
-      String.contains?(trimmed, "..") -> false
-      true -> true
     end
   end
 

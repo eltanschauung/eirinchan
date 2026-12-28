@@ -1,15 +1,14 @@
 defmodule EirinchanWeb.PostController do
   use EirinchanWeb, :controller
 
-  require Logger
+  import EirinchanWeb.PostErrors, only: [error_message: 2, error_status: 1]
+  alias EirinchanWeb.{PostErrors, PostDiagnostics}
 
   alias Eirinchan.Antispam
   alias Eirinchan.Bans
   alias Eirinchan.Boards
-  alias Eirinchan.Command
   alias Eirinchan.EventLog
   alias Eirinchan.Feedback.Submission, as: FeedbackSubmission
-  alias Eirinchan.IpAccessAuth
   alias Eirinchan.ModerationLog
   alias Eirinchan.PostOwnership
   alias Eirinchan.Posts
@@ -54,7 +53,7 @@ defmodule EirinchanWeb.PostController do
         conn
         |> PostOutcomes.mark(:check, reason, true)
         |> put_status(error_status(reason))
-        |> json(%{error_code: reason, error: error_message(reason, config)})
+        |> json(PostErrors.payload(reason, error_message(reason, config)))
     end
   end
 
@@ -250,8 +249,11 @@ defmodule EirinchanWeb.PostController do
   defp respond_created(conn, board, post, params, meta) do
     thread_id = post.thread_id || post.id
 
-    public_thread_id =
-      if post.thread_id, do: public_thread_id(board, thread_id), else: PublicIds.public_id(post)
+    parent = if post.thread_id, do: Posts.get_post_by_internal_id(board, thread_id), else: {:ok, post}
+    public_thread_id = case parent do
+      {:ok, thread} -> PublicIds.public_id(thread)
+      _ -> thread_id
+    end
 
     config = conn.assigns.current_board_config
     _ = maybe_record_post_ownership(conn, post)
@@ -261,19 +263,17 @@ defmodule EirinchanWeb.PostController do
     op? = is_nil(post.thread_id)
 
     redirect_path =
-      cond do
-        op? ->
-          thread_redirect_path(board, post, thread_id, config)
-
-        true ->
-          suffix = if post.thread_id, do: "#p#{PublicIds.public_id(post)}", else: ""
-          "#{thread_redirect_path(board, post, thread_id, config)}#{suffix}"
+      case parent do
+        {:ok, thread} ->
+          suffix = if op?, do: "", else: "#p#{PublicIds.public_id(post)}"
+          ThreadPaths.thread_path(board, thread, config) <> suffix
+        _ -> "/#{board.uri}"
       end
 
     if json_response?(conn, params) do
       {board_page_num, board_page_path} =
         if post.thread_id do
-          current_thread_page_state(board, thread_id, config)
+          current_thread_page_state(board, parent, config)
         else
           {1, "/#{board.uri}"}
         end
@@ -293,7 +293,7 @@ defmodule EirinchanWeb.PostController do
 
       payload =
         if post.thread_id do
-          case Posts.get_post_by_internal_id(board, thread_id) do
+          case parent do
             {:ok, thread} ->
               owned_post_ids = ajax_reply_owned_post_ids(conn, board, post)
 
@@ -464,19 +464,8 @@ defmodule EirinchanWeb.PostController do
     end
   end
 
-  defp thread_redirect_path(board, %{thread_id: nil} = thread, _thread_id, config) do
-    ThreadPaths.thread_path(board, thread, config)
-  end
-
-  defp thread_redirect_path(board, _post, thread_id, config) do
-    case Posts.get_post_by_internal_id(board, thread_id) do
-      {:ok, thread} -> ThreadPaths.thread_path(board, thread, config)
-      {:error, :not_found} -> "/#{board.uri}/res/#{public_thread_id(board, thread_id)}.html"
-    end
-  end
-
   defp respond_error(conn, reason, status, message, config) do
-    log_post_error(reason, status, conn)
+    PostDiagnostics.log(reason, status, conn, branch(conn.params))
     conn = if reason == :media_busy, do: put_resp_header(conn, "retry-after", "2"), else: conn
 
     conn =
@@ -486,10 +475,7 @@ defmodule EirinchanWeb.PostController do
 
     if json_response?(conn) do
       payload =
-        %{
-          error: message,
-          error_code: Atom.to_string(reason)
-        }
+        PostErrors.payload(reason, message)
         |> maybe_put_captcha_refresh(reason, config)
 
       conn
@@ -520,7 +506,7 @@ defmodule EirinchanWeb.PostController do
     appeal_notice = Keyword.get(opts, :appeal_notice)
     appeal_error = Keyword.get(opts, :appeal_error)
     status = Keyword.get(opts, :status, :forbidden)
-    if Keyword.get(opts, :log?, true), do: log_post_error(:banned, status, conn)
+    if Keyword.get(opts, :log?, true), do: PostDiagnostics.log(:banned, status, conn, branch(conn.params))
 
     context =
       Bans.appeal_context_for_request(
@@ -874,190 +860,17 @@ defmodule EirinchanWeb.PostController do
     end
   end
 
-  defp current_thread_page_state(board, internal_thread_id, config) do
-    public_id = public_thread_id(board, internal_thread_id)
+  defp current_thread_page_state(board, {:error, _}, _config), do: {1, "/#{board.uri}"}
 
+  defp current_thread_page_state(board, {:ok, thread}, config) do
     page_num =
-      case Posts.find_thread_page(board, public_id, config: config) do
+      case Posts.find_thread_page(board, thread, config: config) do
         {:ok, value} -> value
         {:error, :not_found} -> 1
       end
 
     {page_num, ThreadPaths.board_page_path(board, page_num, config)}
   end
-
-  defp error_status(:thread_not_found), do: :not_found
-  defp error_status(:post_not_found), do: :not_found
-  defp error_status(:stale_media), do: :conflict
-  defp error_status(:ban_not_found), do: :not_found
-  defp error_status(:ipaccess), do: :forbidden
-  defp error_status(:ipaccess_imagelim), do: :forbidden
-  defp error_status(:ipaccess_time), do: :forbidden
-  defp error_status(:dnsbl), do: :forbidden
-  defp error_status(:invalid_password), do: :forbidden
-  defp error_status(:post_too_old), do: :unprocessable_entity
-  defp error_status(:banned), do: :forbidden
-  defp error_status(:thread_locked), do: :forbidden
-  defp error_status(:invalid_referer), do: :forbidden
-  defp error_status(:antispam), do: :unprocessable_entity
-  defp error_status(:too_many_deletions), do: :too_many_requests
-  defp error_status(:poll_rate_limited), do: :too_many_requests
-
-  defp error_status(reason)
-       when reason in [:invalid_poll, :multiple_polls, :poll_identity_required],
-       do: :unprocessable_entity
-
-  defp error_status(:too_many_threads), do: :unprocessable_entity
-  defp error_status(:toomanylinks), do: :unprocessable_entity
-  defp error_status(:toomanycites), do: :unprocessable_entity
-  defp error_status(:toomanycross), do: :unprocessable_entity
-  defp error_status(:invalid_captcha), do: :unprocessable_entity
-  defp error_status(:invalid_embed), do: :unprocessable_entity
-  defp error_status(:invalid_post_fields), do: :unprocessable_entity
-  defp error_status(:invalid_post_mode), do: :forbidden
-  defp error_status(:board_locked), do: :forbidden
-  defp error_status(:body_too_long), do: :unprocessable_entity
-
-  defp error_status(reason)
-       when reason in [
-              :name_too_long,
-              :email_too_long,
-              :subject_too_long,
-              :embed_too_long,
-              :password_too_long
-            ],
-       do: :unprocessable_entity
-
-  defp error_status(:too_many_lines), do: :unprocessable_entity
-  defp error_status(:invalid_user_flag), do: :unprocessable_entity
-  defp error_status(:reply_hard_limit), do: :unprocessable_entity
-  defp error_status(:image_hard_limit), do: :unprocessable_entity
-  defp error_status(:invalid_image), do: :unprocessable_entity
-  defp error_status(:image_too_large), do: :unprocessable_entity
-  defp error_status(:duplicate_post), do: :unprocessable_entity
-  defp error_status(:duplicate_thread), do: :unprocessable_entity
-  defp error_status(:duplicate_file), do: :unprocessable_entity
-  defp error_status(:sample_filename), do: :unprocessable_entity
-  defp error_status(:body_required), do: :unprocessable_entity
-  defp error_status(:file_required), do: :unprocessable_entity
-  defp error_status(:invalid_video), do: :unprocessable_entity
-  defp error_status(:invalid_file_type), do: :unprocessable_entity
-  defp error_status(:mime_exploit), do: :unprocessable_entity
-  defp error_status(:file_too_large), do: :unprocessable_entity
-  defp error_status(:access_list), do: :forbidden
-  defp error_status(:upload_failed), do: :internal_server_error
-  defp error_status(:media_busy), do: :service_unavailable
-  defp error_status(:changeset), do: :unprocessable_entity
-
-  defp error_message(:thread_not_found, _config), do: "Thread not found"
-
-  defp error_message(:poll_rate_limited, config),
-    do:
-      "Poll creation is limited to #{Map.get(config, :max_polls_per_hour, 2)} per hour. Please try again later."
-
-  defp error_message(:invalid_poll, _config),
-    do:
-      "Use /poll followed by a question (up to 300 characters) and 2–6 distinct options (up to 200 characters each). Put text containing spaces in double quotes."
-
-  defp error_message(:multiple_polls, _config), do: "Only one poll is allowed per post."
-
-  defp error_message(:poll_identity_required, _config),
-    do: "A client address is required to create a poll."
-
-  defp error_message(:post_not_found, _config), do: "Post not found"
-
-  defp error_message(:ipaccess, config) do
-    path = IpAccessAuth.auth_path(Map.get(config, :ip_access_auth, %{}))
-    "Access denied; visit <a href=\"#{path}\">#{path}</a>"
-  end
-
-  defp error_message(:ipaccess_imagelim, config),
-    do:
-      "You were authenticated too recently; wait #{Map.get(config, :ipaccess_imagelim, 0)} hour(s)"
-
-  defp error_message(:ipaccess_time, config),
-    do:
-      "You've been authenticated for under #{Map.get(config, :ipaccess_time, 0)} hours; image uploads disabled."
-
-  defp error_message(:dnsbl, config), do: String.replace(config.error.dnsbl, "%s", "DNSBL")
-  defp error_message(:invalid_password, config), do: config.error.password
-
-  defp error_message(:post_too_old, config) do
-    minutes = Map.get(config, :delete_post_max_age_minutes, 3)
-    "You can't delete a post this old! (#{minutes} minutes)"
-  end
-
-  defp error_message(:banned, config), do: config.error.banned
-  defp error_message(:thread_locked, config), do: config.error.locked
-  defp error_message(:invalid_referer, config), do: config.error.referer
-  defp error_message(:antispam, config), do: config.error.antispam
-
-  defp error_message(:too_many_deletions, _config),
-    do: "You've deleted too many posts this hour."
-
-  defp error_message(:too_many_threads, config), do: config.error.too_many_threads
-  defp error_message(:toomanylinks, config), do: config.error.toomanylinks
-  defp error_message(:toomanycites, config), do: config.error.toomanycites
-  defp error_message(:toomanycross, config), do: config.error.toomanycross
-  defp error_message(:invalid_captcha, config), do: config.error.captcha
-  defp error_message(:invalid_embed, config), do: config.error.invalid_embed
-  defp error_message(:invalid_post_fields, _config), do: "A text field has an invalid format."
-  defp error_message(:invalid_post_mode, config), do: config.error.bot
-  defp error_message(:board_locked, config), do: config.error.board_locked
-  defp error_message(:body_too_long, config), do: config.error.toolong_body
-
-  defp error_message(:name_too_long, config),
-    do: "Name is limited to #{config.max_name_length} characters."
-
-  defp error_message(:email_too_long, config),
-    do: "Email is limited to #{config.max_email_length} characters."
-
-  defp error_message(:subject_too_long, config),
-    do: "Subject is limited to #{config.max_subject_length} characters."
-
-  defp error_message(:embed_too_long, config),
-    do: "Embed URL is limited to #{config.max_embed_length} characters."
-
-  defp error_message(:password_too_long, config),
-    do: "Password is limited to #{config.post_password_max_length} characters."
-
-  defp error_message(:too_many_lines, config), do: config.error.toomanylines
-  defp error_message(:invalid_user_flag, config), do: config.error.invalid_flag
-  defp error_message(:reply_hard_limit, config), do: config.error.reply_hard_limit
-  defp error_message(:image_hard_limit, config), do: config.error.image_hard_limit
-  defp error_message(:invalid_image, config), do: config.error.invalid_image
-  defp error_message(:image_too_large, config), do: config.error.image_too_large
-  defp error_message(:duplicate_post, config), do: config.error.duplicate_post
-  defp error_message(:duplicate_thread, config), do: config.error.duplicate_thread
-  defp error_message(:duplicate_file, config), do: config.error.duplicate_file
-  defp error_message(:sample_filename, config), do: config.error.sample_filename
-  defp error_message(:body_required, config), do: config.error.tooshort_body
-
-  defp error_message(:file_required, config) do
-    if config.force_image_op and config.allow_sticker_op do
-      "File or sticker required."
-    else
-      config.error.file_required
-    end
-  end
-
-  defp error_message(:invalid_video, _config),
-    do: "Video could not be read or does not meet the codec, audio or duration requirements."
-
-  defp error_message(:invalid_file_type, config), do: config.error.filetype
-  defp error_message(:mime_exploit, config), do: config.error.mime_exploit
-  defp error_message(:file_too_large, config), do: config.error.file_too_large
-  defp error_message(:access_list, _config), do: "IP not permitted for multi-file OP posting."
-  defp error_message(:upload_failed, config), do: config.error.upload_failed
-
-  defp error_message(:stale_media, _config),
-    do: "Media changed or is being updated. Refresh the page and try again."
-
-  defp error_message(:media_busy, _config),
-    do: "Media processing is busy. Please try again shortly."
-
-  defp error_message(:ban_not_found, _config), do: "Ban not found"
-  defp error_message(:changeset, _config), do: "Request invalid"
 
   defp appeal_error_message(:not_found), do: "That ban doesn't exist or is not for you."
   defp appeal_error_message(:appeals_disabled), do: "Ban appeals are disabled."
@@ -1163,193 +976,6 @@ defmodule EirinchanWeb.PostController do
         url
         |> String.split("#", parts: 2)
         |> hd()
-    end
-  end
-
-  defp log_post_error(reason, status, conn) do
-    level =
-      if status in [:internal_server_error] do
-        :error
-      else
-        :warning
-      end
-
-    metadata =
-      Map.merge(
-        %{
-          reason: reason,
-          status: Plug.Conn.Status.code(status),
-          board: conn.assigns.current_board.uri,
-          request_id: Logger.metadata()[:request_id]
-        },
-        conn.assigns[:post_failure_metadata] || %{}
-      )
-
-    log_post_failure_details(conn, metadata, level)
-  end
-
-  defp log_post_failure_details(conn, metadata, level) do
-    invalid_image_diagnostics = build_invalid_image_diagnostics(conn.params, metadata)
-
-    payload =
-      %{
-        board: conn.assigns.current_board.uri,
-        status: metadata.status,
-        reason: metadata.reason,
-        method: conn.method,
-        request_path: conn.request_path,
-        content_type: List.first(get_req_header(conn, "content-type")),
-        content_length: List.first(get_req_header(conn, "content-length")),
-        branch: branch(conn.params),
-        moderator: failure_moderator_metadata(conn.assigns[:current_moderator]),
-        browser_identity_present: is_binary(conn.assigns[:browser_ref]),
-        uploads: failure_upload_context(conn.params)
-      }
-      |> Map.merge(Map.drop(metadata, [:reason, :status, :board]))
-      |> maybe_put_invalid_image_diagnostics(invalid_image_diagnostics)
-
-    EventLog.log(conn, "post.rejected", payload, level)
-
-    :ok
-  end
-
-  defp maybe_put_invalid_image_diagnostics(payload, diagnostics) when is_list(diagnostics) do
-    Map.put(payload, :invalid_image_diagnostics, diagnostics)
-  end
-
-  defp maybe_put_invalid_image_diagnostics(payload, _diagnostics), do: payload
-
-  defp failure_moderator_metadata(nil), do: nil
-
-  defp failure_moderator_metadata(moderator) do
-    %{
-      id: moderator.id,
-      role: moderator.role
-    }
-  end
-
-  defp failure_upload_context(params) do
-    params
-    |> upload_params()
-    |> Enum.map(&failure_upload_metadata/1)
-  end
-
-  defp upload_params(params) do
-    [
-      Map.get(params, "file"),
-      Map.get(params, "files"),
-      Map.get(params, "files[]")
-    ]
-    |> List.flatten()
-    |> Enum.filter(&match?(%Plug.Upload{}, &1))
-  end
-
-  defp failure_upload_metadata(%Plug.Upload{} = upload) do
-    stat =
-      case File.stat(upload.path) do
-        {:ok, file_stat} -> file_stat
-        _ -> nil
-      end
-
-    %{
-      format: upload_format(upload),
-      size: stat && stat.size
-    }
-  end
-
-  defp build_invalid_image_diagnostics(_params, %{reason: reason}) when reason != :invalid_image,
-    do: nil
-
-  defp build_invalid_image_diagnostics(params, %{request_id: request_id}) do
-    params
-    |> collect_uploaded_files()
-    |> Enum.with_index(1)
-    |> Enum.map(fn {{field_path, upload}, index} ->
-      describe_invalid_image_upload(field_path, upload, request_id, index)
-    end)
-  end
-
-  defp collect_uploaded_files(value), do: collect_uploaded_files(value, [])
-
-  defp collect_uploaded_files(%Plug.Upload{} = upload, path),
-    do: [{Enum.join(path, "."), upload}]
-
-  defp collect_uploaded_files(value, path) when is_map(value) do
-    Enum.flat_map(value, fn {key, nested} ->
-      collect_uploaded_files(nested, path ++ [to_string(key)])
-    end)
-  end
-
-  defp collect_uploaded_files(value, path) when is_list(value) do
-    value
-    |> Enum.with_index(1)
-    |> Enum.flat_map(fn {nested, index} ->
-      collect_uploaded_files(nested, path ++ [Integer.to_string(index)])
-    end)
-  end
-
-  defp collect_uploaded_files(_value, _path), do: []
-
-  defp upload_format(upload) do
-    ext = upload.filename |> Path.extname() |> String.downcase()
-
-    if Eirinchan.Uploads.image_extension?(ext) or Eirinchan.Uploads.video_extension?(ext),
-      do: ext,
-      else: "other"
-  end
-
-  defp describe_invalid_image_upload(_field_path, upload, request_id, index) do
-    # Keep the decoder status, never its output (which can contain private paths).
-    status =
-      case Command.run("identify", ["-ping", "-format", "%m", upload.path <> "[0]"],
-             stderr_to_stdout: true
-           ) do
-        {_, status} -> status
-      end
-
-    %{
-      index: index,
-      format: upload_format(upload),
-      decoder_status: status,
-      quarantined: is_binary(quarantine_invalid_upload(upload, request_id, index))
-    }
-  rescue
-    _ -> %{index: index, decoder_status: :unavailable}
-  end
-
-  defp quarantine_invalid_upload(%Plug.Upload{} = upload, request_id, index) do
-    if Application.get_env(:eirinchan, :quarantine_invalid_uploads, false) do
-      do_quarantine_invalid_upload(upload, request_id, index)
-    end
-  end
-
-  defp do_quarantine_invalid_upload(upload, request_id, index) do
-    destination_dir = Application.fetch_env!(:eirinchan, :quarantine_invalid_upload_root)
-    File.mkdir_p!(destination_dir)
-
-    extension = Path.extname(upload.filename)
-    basename = upload.filename |> Path.basename(extension) |> sanitize_filename_component()
-    request_component = sanitize_filename_component(request_id || "no-request-id")
-
-    destination =
-      Path.join(destination_dir, "#{request_component}-#{index}-#{basename}#{extension}")
-
-    case File.cp(upload.path, destination) do
-      :ok -> Path.basename(destination)
-      {:error, _reason} -> nil
-    end
-  rescue
-    _error ->
-      nil
-  end
-
-  defp sanitize_filename_component(value) when is_binary(value) do
-    value
-    |> String.replace(~r/[^A-Za-z0-9._-]+/u, "_")
-    |> String.trim("_")
-    |> case do
-      "" -> "upload"
-      sanitized -> sanitized
     end
   end
 end

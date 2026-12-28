@@ -33,7 +33,7 @@ defmodule EirinchanWeb.BuildManagementController do
     end
   end
 
-  defp normalize_result(%{processed: processed}), do: %{processed: processed}
+  defp normalize_result(%{processed: _, failed: _} = result), do: result
   defp normalize_result(:ok), do: %{processed: 0}
   defp normalize_result(_), do: %{processed: 0}
 

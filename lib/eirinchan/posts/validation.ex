@@ -8,7 +8,7 @@ defmodule Eirinchan.Posts.Validation do
   alias Eirinchan.Posts.PostFile
   alias Eirinchan.Posts.UploadPreparation
   alias Eirinchan.Uploads
-  alias Eirinchan.Stickers
+  alias Eirinchan.Posts.SiteHooks
 
   def validate_body(op?, attrs, config) do
     require_body = if(op?, do: config.force_body_op, else: config.force_body)
@@ -115,7 +115,7 @@ defmodule Eirinchan.Posts.Validation do
 
   defp missing_required_file?(op?, attrs, config) do
     op? and config.force_image_op and not present_embed?(attrs) and
-      not (config.allow_sticker_op and Stickers.contains_sticker?(attrs["body"], config))
+      not (config.allow_sticker_op and SiteHooks.contains_sticker?(attrs["body"], config))
   end
 
   defp validate_entries(entries, config, op?) do
@@ -176,6 +176,18 @@ defmodule Eirinchan.Posts.Validation do
         do: {:error, :image_hard_limit},
         else: :ok
     end
+  end
+
+  # The parent is locked for a reply. Global checks must also serialize
+  # matching files across boards. Sort keys to avoid opposing lock orders.
+  def confirm_upload(board, thread, attrs, config, repo) do
+    if config.duplicate_file_mode == "global" do
+      for digest <- attrs |> upload_md5s() |> Enum.uniq() |> Enum.sort() do
+        repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["file:" <> digest])
+      end
+    end
+
+    validate_duplicate_upload(board, thread, attrs, config, repo)
   end
 
   def validate_duplicate_upload(_board, _thread, attrs, _config, _repo)

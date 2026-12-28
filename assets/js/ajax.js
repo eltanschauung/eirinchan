@@ -61,17 +61,12 @@ $(window).ready(function () {
   }
 
   function alertText(result) {
+    if (typeof result.alert === "string" && result.alert) return _(result.alert);
+    // Local validation and responses from older authentication endpoints.
     var messages = {
       ipaccess: "Authentication is required before this post can be submitted.",
       body_required: "This post requires a non-empty comment.",
-      duplicate_post: "A post with the same content was already submitted recently.",
-      duplicate_file: "This attachment is a duplicate of an existing file.",
-      invalid_image: "The image could not be decoded or has an unsupported format.",
-      mime_exploit: "The attachment failed the file content safety check.",
-      invalid_file_type: "This board does not accept the attachment type or its contents do not match its extension.",
       invalid_user_flag: "One or more flag codes are invalid for this board.",
-      upload_failed: "The server could not process or store the attachment. The post was not created.",
-      media_busy: "The server is currently processing too many attachments.",
       sample_filename: "An attachment filename contains sample or p0_master. This board requires the original file."
     };
     return Object.prototype.hasOwnProperty.call(messages, result.error_code)
@@ -539,6 +534,8 @@ $(window).ready(function () {
 
       $submitInputs.val(_("Posted..."));
 
+      // A refresh may already have inserted and announced this reply.
+      var alreadyPresent = !!document.getElementById("reply_" + response.id);
       var $reply = appendReply(response);
 
       if (!$reply.length) {
@@ -552,27 +549,19 @@ $(window).ready(function () {
 
       var replyElement = document.getElementById(String(response.id)) || $reply[0];
 
-      try {
-        if (typeof window.syncBacklinksFromPost === "function") {
-          window.syncBacklinksFromPost($reply[0]);
-        }
-      } catch (error) {
-        console.error(error);
-      }
-
       finishReply(response, payload, files);
-
-      try {
-        if (
-          window.EirinchanFrontend &&
-          typeof window.EirinchanFrontend.dispatchNewPost === "function"
-        ) {
-          window.EirinchanFrontend.dispatchNewPost($reply[0]);
-        } else {
-          $(document).trigger("new_post", $reply[0]);
+      if (!alreadyPresent) {
+        try {
+          if (window.EirinchanLiveContent) {
+            window.EirinchanLiveContent.refreshReply($reply[0], true);
+          } else {
+            if (typeof window.syncBacklinksFromPost === "function") window.syncBacklinksFromPost($reply[0]);
+            if (window.EirinchanFrontend?.dispatchNewPost) window.EirinchanFrontend.dispatchNewPost($reply[0]);
+            else $(document).trigger("new_post", [$reply[0]]);
+          }
+        } catch (error) {
+          console.error(error);
         }
-      } catch (error) {
-        console.error(error);
       }
 
       window.requestAnimationFrame(function () {

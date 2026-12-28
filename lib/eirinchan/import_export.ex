@@ -1,5 +1,12 @@
 defmodule Eirinchan.ImportExport do
-  @moduledoc false
+  @moduledoc """
+  Version 1 portable snapshots of the listed database tables, for trusted operators.
+  Treat snapshots as sensitive. Use the installation backup for full recovery,
+  including uploads, configuration, secrets and tables outside this list.
+  """
+
+  @version 1
+  @batch 500
 
   import Ecto.Query, only: [from: 2]
 
@@ -34,12 +41,12 @@ defmodule Eirinchan.ImportExport do
 
     {:ok,
      %{
-       version: 1,
+       version: @version,
        exported_at: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
        tables:
          Map.new(@tables, fn {name, schema} ->
            rows =
-             repo.all(from row in schema, order_by: [asc: row.id])
+             repo.all(from(row in schema, order_by: [asc: row.id]))
              |> Enum.map(&dump_row(schema, &1))
 
            {name, rows}
@@ -48,10 +55,68 @@ defmodule Eirinchan.ImportExport do
   end
 
   def export_file(path, opts \\ []) do
-    with {:ok, payload} <- export(opts),
-         :ok <- File.mkdir_p(Path.dirname(path)),
-         :ok <- File.write(path, Jason.encode_to_iodata!(payload, pretty: true)) do
+    repo = Keyword.get(opts, :repo, Repo)
+
+    with :ok <- Eirinchan.SecureFile.atomic_write(path, &write_snapshot(&1, repo)) do
       {:ok, path}
+    end
+  end
+
+  defp write_snapshot(io, repo) do
+    nested? = repo.in_transaction?()
+
+    result =
+      repo.transaction(
+        fn ->
+          # A single consistent snapshot across cursors, even as posts arrive.
+          unless nested?, do: repo.query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
+          write!(repo, io, [
+            ~s({"version":#{@version},"exported_at":),
+            Jason.encode!(DateTime.utc_now()),
+            ~s(,"tables":{)
+          ])
+
+          @tables
+          |> Enum.with_index()
+          |> Enum.each(fn {{name, schema}, index} ->
+            write!(repo, io, [separator(index), Jason.encode!(name), ":["])
+
+            from(row in schema, order_by: [asc: row.id])
+            |> repo.stream(max_rows: @batch, timeout: :infinity)
+            |> Stream.with_index()
+            |> Stream.chunk_every(@batch)
+            |> Enum.each(fn chunk ->
+              write!(
+                repo,
+                io,
+                Enum.map(chunk, fn {row, i} ->
+                  [separator(i), Jason.encode_to_iodata!(dump_row(schema, row))]
+                end)
+              )
+            end)
+
+            write!(repo, io, "]")
+          end)
+
+          write!(repo, io, "}}")
+        end,
+        timeout: :infinity
+      )
+
+    case result do
+      {:ok, :ok} -> :ok
+      error -> error
+    end
+  end
+
+  defp separator(0), do: ""
+  defp separator(_index), do: ","
+
+  defp write!(repo, io, data) do
+    case :file.write(io, data) do
+      :ok -> :ok
+      {:error, reason} -> repo.rollback(reason)
     end
   end
 
@@ -67,12 +132,32 @@ defmodule Eirinchan.ImportExport do
   def import_data(payload, opts) when is_map(payload) do
     tables = payload[:tables] || payload["tables"]
 
-    if is_map(tables) do
-      do_import_data(tables, opts)
-    else
-      {:error, :invalid_payload}
+    version = Map.get(payload, :version, Map.get(payload, "version", @version))
+
+    cond do
+      version != @version -> {:error, :unsupported_version}
+      not is_map(tables) -> {:error, :invalid_payload}
+      not Enum.all?(tables, &valid_table?/1) -> {:error, :invalid_payload}
+      true -> do_import_data(tables, opts)
     end
   end
+
+  def import_data(_, _), do: {:error, :invalid_payload}
+
+  defp valid_table?({name, rows}) when is_list(rows) do
+    with {_, schema} <- List.keyfind(@tables, name, 0) do
+      fields = schema.__schema__(:fields)
+      allowed = MapSet.new(fields ++ Enum.map(fields, &Atom.to_string/1))
+
+      Enum.all?(rows, fn row ->
+        is_map(row) and Enum.all?(Map.keys(row), &MapSet.member?(allowed, &1))
+      end)
+    else
+      _ -> false
+    end
+  end
+
+  defp valid_table?(_), do: false
 
   defp do_import_data(tables, opts) do
     repo = Keyword.get(opts, :repo, Repo)
@@ -83,27 +168,17 @@ defmodule Eirinchan.ImportExport do
       repo.transaction(fn ->
         counts =
           Enum.reduce(@tables, %{}, fn {name, schema}, acc ->
-            rows =
-              tables
-              |> Map.get(name, [])
-              |> Enum.map(&load_row(schema, &1))
+            insert_opts =
+              if idempotent, do: [on_conflict: :nothing, conflict_target: [:id]], else: []
 
             count =
-              if rows == [] do
-                0
-              else
-                insert_opts =
-                  if idempotent do
-                    [on_conflict: :nothing, conflict_target: [:id]]
-                  else
-                    []
-                  end
-
+              Map.get(tables, name, [])
+              |> Stream.chunk_every(@batch)
+              |> Enum.reduce(0, fn batch, total ->
+                rows = Enum.map(batch, &load_row(schema, &1))
                 {inserted, _} = repo.insert_all(schema, rows, insert_opts)
-
-                maybe_reset_sequence(repo, schema)
-                inserted
-              end
+                total + inserted
+              end)
 
             Map.put(acc, name, count)
           end)
@@ -111,6 +186,9 @@ defmodule Eirinchan.ImportExport do
         if dry_run do
           repo.rollback({:dry_run, counts})
         else
+          # PostgreSQL sequence changes survive rollback. Defer until all
+          # batches succeeded, and never advance sequences on a dry run.
+          for {name, schema} <- @tables, counts[name] > 0, do: maybe_reset_sequence(repo, schema)
           counts
         end
       end)
@@ -191,7 +269,7 @@ defmodule Eirinchan.ImportExport do
     table = schema.__schema__(:source)
 
     _ =
-      repo.query(
+      repo.query!(
         "SELECT setval(pg_get_serial_sequence('#{table}', 'id'), COALESCE((SELECT MAX(id) FROM #{table}), 1), true)"
       )
 

@@ -12,8 +12,15 @@ config :eirinchan, Eirinchan.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
-config :eirinchan, build_output_root: Path.expand("../tmp/test_build", __DIR__)
-config :eirinchan, instance_config_path: Path.expand("../tmp/test_settings.json", __DIR__)
+test_root =
+  System.get_env("EIRINCHAN_TEST_ROOT") || Path.expand("../_build/test/state", __DIR__)
+
+config :eirinchan,
+  build_output_root: Path.join(test_root, "build"),
+  instance_config_path: Path.join(test_root, "settings.json"),
+  geoip2_database_path: Path.join(test_root, "geoip.mmdb"),
+  quarantine_invalid_upload_root: Path.join(test_root, "invalid_uploads"),
+  access_log_path: Path.join(test_root, "access.log")
 config :eirinchan, start_maintenance_worker: false
 config :eirinchan, start_global_message_refresh_worker: false
 config :eirinchan, start_access_log: false

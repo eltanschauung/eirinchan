@@ -40,7 +40,7 @@ defmodule EirinchanWeb.ThreadController do
           redirect(conn, to: canonical_path)
         else
           page_num =
-            case Posts.find_thread_page(board, PublicIds.public_id(summary.thread),
+            case Posts.find_thread_page(board, summary.thread,
                    config: config
                  ) do
               {:ok, value} -> value

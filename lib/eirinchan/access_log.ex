@@ -18,6 +18,24 @@ defmodule Eirinchan.AccessLog do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  # HTTP responses must not wait for disk or retention. Keep synchronous
+  # writes available to callers that need confirmation.
+  def enqueue(line) do
+    case :persistent_term.get(__MODULE__, nil) do
+      {pid, counters} ->
+        if :atomics.add_get(counters, 1, 1) <= 4096 do
+          GenServer.cast(pid, {:write, IO.iodata_to_binary(line)})
+        else
+          :atomics.sub(counters, 1, 1)
+          :atomics.add(counters, 2, 1)
+          {:error, :overloaded}
+        end
+
+      nil ->
+        {:error, :unavailable}
+    end
+  end
+
   def purge_older_than(%DateTime{} = cutoff, server \\ __MODULE__) do
     GenServer.call(server, {:purge_older_than, cutoff}, 120_000)
   end
@@ -33,16 +51,33 @@ defmodule Eirinchan.AccessLog do
     path = Keyword.get(opts, :path) || Application.fetch_env!(:eirinchan, :access_log_path)
     path = Path.expand(path)
 
+    counters = :atomics.new(2, [])
+
+    if Keyword.get(opts, :name, __MODULE__) == __MODULE__,
+      do: :persistent_term.put(__MODULE__, {self(), counters})
+
     state = %{
+      counters: counters,
       path: path,
       io: nil,
       reopen_after: 0,
       writes: 0,
       write_errors: 0,
+      purge: nil,
       purged_lines: 0
     }
 
     {:ok, open_log(state)}
+  end
+
+  @impl true
+  def handle_cast({:write, line}, state) do
+    :atomics.sub(state.counters, 1, 1)
+
+    case write_line(maybe_reopen(state), line) do
+      {:ok, next} -> {:noreply, next}
+      {:error, _, next} -> {:noreply, next}
+    end
   end
 
   @impl true
@@ -55,25 +90,51 @@ defmodule Eirinchan.AccessLog do
     end
   end
 
-  def handle_call({:purge_older_than, cutoff}, _from, state) do
-    state = close_log(state)
+  def handle_call({:purge_older_than, _}, _from, %{purge: purge} = state) when purge != nil,
+    do: {:reply, {:error, :busy}, state}
 
-    case purge_file(state.path, cutoff) do
-      {:ok, removed} ->
-        {:reply, {:ok, removed}, open_log(%{state | purged_lines: state.purged_lines + removed})}
+  def handle_call({:purge_older_than, cutoff}, from, state) do
+    case begin_purge(state.path, cutoff, from) do
+      {:ok, purge} ->
+        send(self(), :compact)
+        {:noreply, %{state | purge: purge}}
 
-      {:error, reason} ->
-        Logger.error("failed to purge access log: #{inspect(reason)}")
-        {:reply, {:error, reason}, open_log(state)}
+      {:error, :enoent} ->
+        {:reply, {:ok, 0}, state}
+
+      error ->
+        {:reply, error, state}
     end
   end
 
   def handle_call(:stats, _from, state) do
-    {:reply, Map.take(state, [:writes, :write_errors, :purged_lines]), state}
+    stats = Map.take(state, [:writes, :write_errors, :purged_lines])
+    {:reply, Map.put(stats, :dropped, :atomics.get(state.counters, 2)), state}
+  end
+
+  # Yield between batches so queued writes keep reaching the current file.
+  # Only the final rename requires the append handle to be closed.
+  @impl true
+  def handle_info(:compact, %{purge: purge} = state) do
+    case compact(purge, 512) do
+      {:more, next} ->
+        send(self(), :compact)
+        {:noreply, %{state | purge: next}}
+
+      {:done, removed} ->
+        closed = close_log(state)
+        result = with :ok <- File.rename(purge.temp, state.path), do: {:ok, removed}
+        finish_purge(closed, result)
+
+      error ->
+        finish_purge(state, error)
+    end
   end
 
   @impl true
   def terminate(_reason, state) do
+    if Process.whereis(__MODULE__) == self(), do: :persistent_term.erase(__MODULE__)
+    if state.purge, do: discard_purge(state.purge)
     _ = close_log(state)
     :ok
   end
@@ -138,43 +199,75 @@ defmodule Eirinchan.AccessLog do
     %{state | io: nil}
   end
 
-  defp purge_file(path, cutoff) do
-    if File.exists?(path) do
-      temp_path = path <> ".purge-" <> Integer.to_string(System.unique_integer([:positive]))
+  defp begin_purge(path, cutoff, from) do
+    temp = path <> ".purge-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
-      try do
-        {:ok, output} = File.open(temp_path, [:write, :exclusive, :utf8])
-        _ = File.chmod(temp_path, 0o600)
+    with {:ok, input} <- File.open(path, [:read, :binary, :raw, :read_ahead]) do
+      case File.open(temp, [:write, :exclusive, :binary, :raw]) do
+        {:ok, output} ->
+          purge = %{
+            input: input,
+            output: output,
+            temp: temp,
+            from: from,
+            cutoff: cutoff,
+            removed: 0
+          }
 
-        {kept, removed} =
-          path
-          |> File.stream!(:line, [])
-          |> Enum.reduce({0, 0}, fn line, {kept, removed} ->
-            if expired_line?(line, cutoff) do
-              {kept, removed + 1}
-            else
-              :ok = IO.write(output, line)
-              {kept + 1, removed}
-            end
-          end)
+          case File.chmod(temp, 0o600) do
+            :ok ->
+              {:ok, purge}
 
-        :ok = File.close(output)
-        :ok = File.rename(temp_path, path)
-        _ = File.chmod(path, 0o600)
-        _ = kept
-        {:ok, removed}
-      rescue
+            error ->
+              discard_purge(purge)
+              error
+          end
+
         error ->
-          _ = File.rm(temp_path)
-          {:error, error}
-      catch
-        kind, reason ->
-          _ = File.rm(temp_path)
-          {:error, {kind, reason}}
+          File.close(input)
+          error
       end
-    else
-      {:ok, 0}
     end
+  end
+
+  defp compact(purge, 0), do: {:more, purge}
+
+  defp compact(purge, remaining) do
+    case :file.read_line(purge.input) do
+      {:ok, line} ->
+        if expired_line?(line, purge.cutoff) do
+          compact(%{purge | removed: purge.removed + 1}, remaining - 1)
+        else
+          with :ok <- :file.write(purge.output, line), do: compact(purge, remaining - 1)
+        end
+
+      :eof ->
+        with :ok <- :file.sync(purge.output), do: {:done, purge.removed}
+
+      error ->
+        error
+    end
+  end
+
+  defp finish_purge(state, result) do
+    discard_purge(state.purge)
+
+    removed =
+      case result do
+        {:ok, count} -> count
+        _ -> 0
+      end
+
+    next = %{state | purge: nil, purged_lines: state.purged_lines + removed}
+    next = if next.io, do: next, else: open_log(next)
+    GenServer.reply(state.purge.from, result)
+    {:noreply, next}
+  end
+
+  defp discard_purge(purge) do
+    File.close(purge.input)
+    File.close(purge.output)
+    File.rm(purge.temp)
   end
 
   defp expired_line?(line, cutoff) do

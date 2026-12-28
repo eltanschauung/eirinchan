@@ -53,34 +53,20 @@ defmodule EirinchanWeb.Plugs.FetchSiteAssets do
   def parse_custom_javascript(value, opts) when is_list(value) do
     value
     |> Enum.flat_map(&parse_custom_javascript(&1, opts))
-    |> Enum.filter(&safe_script_url?(&1, opts))
+    |> Enum.filter(&EirinchanWeb.ScriptPath.allowed?/1)
     |> Enum.uniq()
   end
 
-  def parse_custom_javascript(value, opts) when is_binary(value) do
+  def parse_custom_javascript(value, _opts) when is_binary(value) do
     value
     |> String.split(~r/[\n,]/u, trim: true)
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == ""))
-    |> Enum.filter(&safe_script_url?(&1, opts))
+    |> Enum.filter(&EirinchanWeb.ScriptPath.allowed?/1)
   end
 
   def parse_custom_javascript(nil, _opts), do: []
   def parse_custom_javascript(_value, _opts), do: []
-
-  defp safe_script_url?(value, _opts) when is_binary(value) do
-    trimmed = String.trim(value)
-
-    cond do
-      trimmed == "" -> false
-      String.contains?(trimmed, ["\u0000", "\r", "\n", "\t"]) -> false
-      String.starts_with?(trimmed, ["javascript:", "data:"]) -> false
-      String.starts_with?(trimmed, ["http://", "https://", "//"]) -> false
-      String.starts_with?(trimmed, "/") -> true
-      String.contains?(trimmed, "..") -> false
-      true -> true
-    end
-  end
 
   defp config do
     site_assets = Map.merge(@default_config, Application.get_env(:eirinchan, :site_assets, %{}))

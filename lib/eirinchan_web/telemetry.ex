@@ -21,6 +21,7 @@ defmodule EirinchanWeb.Telemetry do
 
   def metrics do
     [
+      summary("eirinchan.antispam.lock.wait", tags: [:kind], unit: {:native, :millisecond}),
       # Phoenix Metrics
       summary("phoenix.endpoint.start.system_time",
         unit: {:native, :millisecond}

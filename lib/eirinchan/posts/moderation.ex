@@ -1,8 +1,6 @@
 defmodule Eirinchan.Posts.Moderation do
   @moduledoc false
 
-  require Logger
-
   import Ecto.Query, only: [from: 2]
 
   alias Eirinchan.Build
@@ -12,6 +10,7 @@ defmodule Eirinchan.Posts.Moderation do
   alias Eirinchan.Moderation.PostEvent
   alias Eirinchan.Posts
   alias Eirinchan.Posts.ThreadLookup, as: PostsThreadLookup
+  alias Eirinchan.Posts.MediaCleanup
   alias Eirinchan.Posts.Post
   alias Eirinchan.Posts.PostFile
   alias Eirinchan.Repo
@@ -38,12 +37,18 @@ defmodule Eirinchan.Posts.Moderation do
     repo = Keyword.get(opts, :repo, Repo)
     config = Keyword.get(opts, :config, Config.compose())
 
-    with {:ok, post} <- Posts.get_post(board, post_id, repo: repo),
-         file_paths <- post_delete_file_paths(post, repo),
-         {:ok, _deleted_post} <- repo.delete(post) do
+    with {:ok, post} <- Posts.get_post(board, post_id, repo: repo) do
+      delete_selected(board, post, repo, config)
+    else
+      _ -> {:error, :post_not_found}
+    end
+  end
+
+  defp delete_selected(board, post, repo, config) do
+    with {:ok, removal} <- MediaCleanup.delete(post, repo) do
       _ = Posts.recalculate_thread_bump(board, post.thread_id, config: config, repo: repo)
       _ = Posts.sync_thread_metrics(board, post.thread_id, repo: repo)
-      Enum.each(file_paths, &Uploads.remove/1)
+      MediaCleanup.remove(removal, repo)
 
       result =
         if is_nil(post.thread_id) do
@@ -95,25 +100,52 @@ defmodule Eirinchan.Posts.Moderation do
         repo.all(
           from post in Post,
             where: post.board_id in ^board_ids and post.ip_subnet == ^normalized_ip,
-            order_by: [desc: post.thread_id, desc: post.id]
+            order_by: [desc_nulls_last: post.thread_id, desc: post.id]
         )
       end
 
-    Enum.each(posts, fn post ->
-      board = Enum.find(boards, &(&1.id == post.board_id))
+    boards_by_id = Map.new(boards, &{&1.id, &1})
+    outcomes =
+      # Perform deletions in query order, before grouping. Removing a parent
+      # first would cascade into selected replies and obscure their outcomes.
+      posts
+      |> Enum.map(fn selected ->
+        board = Map.fetch!(boards_by_id, selected.board_id)
+        config = config_by_board[board.id] || opts[:config] || Config.compose()
 
-      config =
-        Map.get(config_by_board, board.id) || Keyword.get(opts, :config) || Config.compose()
+        result =
+          Eirinchan.MediaMutation.with_thread(selected.thread_id || selected.id, fn ->
+            with {:ok, current} <- Posts.get_post_by_internal_id(board, selected.id, repo: repo),
+                 true <- current.thread_id == selected.thread_id and
+                           current.ip_subnet == normalized_ip do
+              delete_selected(board, current, repo, config)
+            end
+          end)
 
-      _ = moderate_delete_post(board, post.id, Keyword.merge(opts, config: config, repo: repo))
-    end)
+        outcome =
+          case result do
+            {:ok, _} -> :deleted
+            {:error, :not_found} -> :missing
+            {:error, :stale_media} -> :skipped
+            false -> :skipped
+            _ -> :failed
+          end
+
+        {outcome, selected}
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    deleted = Map.get(outcomes, :deleted, [])
 
     {:ok,
      %{
-       deleted_post_ids: Enum.map(posts, & &1.id),
-       deleted_threads: posts |> Enum.filter(&is_nil(&1.thread_id)) |> Enum.map(& &1.id),
-       count: length(posts),
-       board_ids: posts |> Enum.map(& &1.board_id) |> Enum.uniq() |> Enum.sort()
+       skipped_count: length(Map.get(outcomes, :skipped, [])),
+       missing_count: length(Map.get(outcomes, :missing, [])),
+       failed_count: length(Map.get(outcomes, :failed, [])),
+       deleted_post_ids: Enum.map(deleted, & &1.id),
+       deleted_threads: deleted |> Enum.filter(&is_nil(&1.thread_id)) |> Enum.map(& &1.id),
+       count: length(deleted),
+       board_ids: deleted |> Enum.map(& &1.board_id) |> Enum.uniq() |> Enum.sort()
      }}
   end
 
@@ -130,11 +162,12 @@ defmodule Eirinchan.Posts.Moderation do
     config = Keyword.get(opts, :config, Config.compose())
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo) do
-      file_paths = attached_file_delete_paths(post)
-
-      case repo.transaction(fn -> mark_post_files_deleted!(post, repo) end) do
-        {:ok, updated_post} ->
-          Enum.each(file_paths, &Uploads.remove/1)
+      case repo.transaction(fn ->
+             jobs = MediaCleanup.schedule([post.id], repo)
+             {mark_post_files_deleted!(post, repo), jobs}
+           end) do
+        {:ok, {updated_post, jobs}} ->
+          MediaCleanup.remove(jobs, repo)
 
           _ =
             Posts.sync_thread_metrics(board, updated_post.thread_id || updated_post.id,
@@ -232,22 +265,22 @@ defmodule Eirinchan.Posts.Moderation do
           |> repo.insert()
           |> unwrap_moderation_result!(repo)
 
-        paths = if files == [], do: [], else: attached_file_delete_paths(post)
+        jobs = if files == [], do: [], else: MediaCleanup.schedule([post.id], repo)
         updated = if files == [], do: post, else: mark_post_files_deleted!(post, repo)
-        %{ban: ban, event: event, post: updated, file_paths: paths}
+        %{ban: ban, event: event, post: updated, cleanup: jobs}
       end)
 
     case result do
-      {:ok, %{post: post, file_paths: paths} = result} ->
+      {:ok, %{post: post, cleanup: jobs} = result} ->
         # Never remove bytes or publish rebuilt pages until the ban, evidence,
         # and deleted-file markers have all committed successfully.
-        if paths != [] do
-          Enum.each(paths, &Uploads.remove/1)
+        if jobs != [] do
+          MediaCleanup.remove(jobs, repo)
           _ = Posts.sync_thread_metrics(board, post.thread_id || post.id, repo: repo)
           _ = Build.rebuild_after_post_update(board, post, config: config, repo: repo)
         end
 
-        {:ok, Map.delete(result, :file_paths)}
+        {:ok, Map.delete(result, :cleanup)}
 
       {:error, reason} ->
         {:error, reason}
@@ -291,8 +324,8 @@ defmodule Eirinchan.Posts.Moderation do
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo),
          {:ok, normalized_index} <- normalize_file_index(file_index),
-         {:ok, updated_post, file_paths} <- delete_single_post_file(post, normalized_index, repo) do
-      Enum.each(file_paths, &Uploads.remove/1)
+         {:ok, {updated_post, jobs}} <- delete_single_post_file(post, normalized_index, repo) do
+      MediaCleanup.remove(jobs, repo)
       _ = Posts.sync_thread_metrics(board, updated_post.thread_id || updated_post.id, repo: repo)
       _ = Build.rebuild_after_post_update(board, updated_post, config: config, repo: repo)
       {:ok, updated_post}
@@ -596,18 +629,30 @@ defmodule Eirinchan.Posts.Moderation do
   end
 
   defp delete_single_post_file(%Post{} = post, file_index, repo) do
-    extra = extra_files_for_post(post, repo)
+    repo.transaction(fn ->
+      {schema, target} =
+        cond do
+          file_index == 0 and path_present?(post.file_path) ->
+            {Post, post}
 
-    cond do
-      file_index == 0 and path_present?(post.file_path) ->
-        delete_primary_post_file(post, extra, repo)
+          file_index > 0 ->
+            file = Enum.find(post.extra_files, &(&1.position == file_index))
+            {PostFile, file || repo.rollback(:not_found)}
 
-      file_index > 0 ->
-        delete_extra_post_file(post, extra, file_index, repo)
+          true ->
+            repo.rollback(:not_found)
+        end
 
-      true ->
-        {:error, :not_found}
-    end
+      jobs = MediaCleanup.schedule_paths([target.file_path, target.thumb_path], repo)
+      updated =
+        target
+        |> schema.create_changeset(deleted_file_attrs(target))
+        |> repo.update()
+        |> unwrap_moderation_result!(repo)
+
+      parent = if schema == Post, do: updated, else: post
+      {repo.preload(parent, :extra_files, force: true), jobs}
+    end)
   end
 
   defp spoiler_post_files(board, post, selection, config, repo) do
@@ -618,7 +663,9 @@ defmodule Eirinchan.Posts.Moderation do
       result =
         try do
           repo.transaction(fn ->
-            publish_spoiler_targets(board, post, files, prepared, selection, repo)
+            updated = publish_spoiler_targets(board, post, files, prepared, selection, repo)
+            paths = for {_, _, old, new} <- prepared, old != new, do: old
+            {updated, MediaCleanup.schedule_paths(paths, repo)}
           end)
         catch
           kind, reason ->
@@ -627,8 +674,8 @@ defmodule Eirinchan.Posts.Moderation do
         end
 
       case result do
-        {:ok, updated_post} ->
-          retire_spoiler_sources(prepared, repo)
+        {:ok, {updated_post, jobs}} ->
+          MediaCleanup.remove(jobs, repo)
           {:ok, updated_post}
 
         {:error, reason} ->
@@ -636,40 +683,6 @@ defmodule Eirinchan.Posts.Moderation do
           {:error, reason}
       end
     end
-  end
-
-  defp retire_spoiler_sources(prepared, repo) do
-    paths =
-      for {_kind, _id, original, candidate} <- prepared,
-          is_binary(original) and original != candidate,
-          do: original
-
-    paths = Enum.uniq(paths)
-
-    unless paths == [] do
-      # Legacy records can share a thumbnail path, or use the same path for
-      # source and thumbnail. Never remove a file still referenced by either.
-      referenced =
-        repo.all(
-          from post in Post,
-            where: post.file_path in ^paths or post.thumb_path in ^paths,
-            select: {post.file_path, post.thumb_path}
-        ) ++
-          repo.all(
-            from file in PostFile,
-              where: file.file_path in ^paths or file.thumb_path in ^paths,
-              select: {file.file_path, file.thumb_path}
-          )
-
-      live = referenced |> Enum.flat_map(&Tuple.to_list/1) |> MapSet.new()
-      Enum.each(paths, fn path -> unless MapSet.member?(live, path), do: Uploads.remove(path) end)
-    end
-  rescue
-    _ ->
-      # Publication already committed. Cleanup failure must not remove the
-      # newly-published variants or turn a safe thumbnail into a broken one.
-      Logger.warning("Superseded spoiler thumbnail cleanup was deferred")
-      :ok
   end
 
   defp spoiler_targets(post, files, :all) do
@@ -779,62 +792,6 @@ defmodule Eirinchan.Posts.Moderation do
     }
   end
 
-  defp delete_primary_post_file(%Post{} = post, [], repo) do
-    file_paths = primary_file_delete_paths(post)
-
-    case repo.transaction(fn ->
-           case post |> Post.create_changeset(deleted_file_attrs(post)) |> repo.update() do
-             {:ok, updated_post} -> repo.preload(updated_post, :extra_files, force: true)
-             {:error, reason} -> repo.rollback(reason)
-           end
-         end) do
-      {:ok, updated_post} -> {:ok, updated_post, file_paths}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp delete_primary_post_file(%Post{} = post, [_promotion | _rest], repo) do
-    file_paths = primary_file_delete_paths(post)
-
-    case repo.transaction(fn ->
-           case post |> Post.create_changeset(deleted_file_attrs(post)) |> repo.update() do
-             {:ok, updated_post} ->
-               repo.preload(updated_post, :extra_files, force: true)
-
-             {:error, reason} ->
-               repo.rollback(reason)
-           end
-         end) do
-      {:ok, updated_post} -> {:ok, updated_post, file_paths}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp delete_extra_post_file(%Post{} = post, extra_files, file_index, repo) do
-    case Enum.find(extra_files, &(&1.position == file_index)) do
-      nil ->
-        {:error, :not_found}
-
-      target ->
-        file_paths = file_delete_paths(target)
-
-        case repo.transaction(fn ->
-               case target
-                    |> PostFile.create_changeset(deleted_file_attrs(target))
-                    |> repo.update() do
-                 {:ok, _updated_file} ->
-                   repo.preload(post, :extra_files, force: true)
-
-                 {:error, reason} ->
-                   repo.rollback(reason)
-               end
-             end) do
-          {:ok, updated_post} -> {:ok, updated_post, file_paths}
-          {:error, reason} -> {:error, reason}
-        end
-    end
-  end
-
   defp deleted_file_attrs(file_like) do
     %{
       file_name: Map.get(file_like, :file_name),
@@ -866,76 +823,12 @@ defmodule Eirinchan.Posts.Moderation do
     end)
   end
 
-  defp extra_files_for_post(%Post{} = post, repo) do
-    post
-    |> repo.preload(:extra_files, force: true)
-    |> Map.get(:extra_files)
-    |> Enum.sort_by(& &1.position)
-  end
-
-  defp primary_file_delete_paths(%Post{} = post) do
-    [post.file_path, post.thumb_path]
-    |> Enum.filter(&path_present?/1)
-  end
-
-  defp attached_file_delete_paths(post) do
-    primary_file_delete_paths(post) ++ Enum.flat_map(post.extra_files, &file_delete_paths/1)
-  end
-
-  defp file_delete_paths(file) do
-    [file.file_path, file.thumb_path]
-    |> Enum.filter(&path_present?/1)
-  end
-
   defp path_present?(value) when is_binary(value) do
     trimmed = String.trim(value)
     trimmed != "" and trimmed != @deleted_file_sentinel
   end
 
   defp path_present?(value), do: not is_nil(value)
-
-  defp post_delete_file_paths(%Post{thread_id: nil, id: thread_id} = thread, repo) do
-    reply_paths =
-      repo.all(
-        from post in Post,
-          where: post.thread_id == ^thread_id,
-          select: {post.file_path, post.thumb_path}
-      )
-
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          join: post in Post,
-          on: post_file.post_id == post.id,
-          where: post.id == ^thread_id or post.thread_id == ^thread_id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      thread.file_path,
-      thread.thumb_path
-      | Enum.flat_map(reply_paths ++ extra_paths, fn {file_path, thumb_path} ->
-          [file_path, thumb_path]
-        end)
-    ]
-    |> Enum.filter(&path_present?/1)
-  end
-
-  defp post_delete_file_paths(%Post{} = post, repo) do
-    extra_paths =
-      repo.all(
-        from post_file in PostFile,
-          where: post_file.post_id == ^post.id,
-          select: {post_file.file_path, post_file.thumb_path}
-      )
-
-    [
-      post.file_path,
-      post.thumb_path
-      | Enum.flat_map(extra_paths, fn {file_path, thumb_path} -> [file_path, thumb_path] end)
-    ]
-    |> Enum.filter(&path_present?/1)
-  end
 
   defp has_primary_file?(%Post{file_path: file_path}) when is_binary(file_path),
     do: file_path != "" and file_path != @deleted_file_sentinel

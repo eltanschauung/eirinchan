@@ -15,7 +15,6 @@ defmodule Eirinchan.Antispam do
 
   def check_post(%BoardRecord{} = board, attrs, request, config, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
-    now = DateTime.utc_now()
     body = normalize_query(Map.get(attrs, "body")) || ""
     op? = is_nil(blank_to_nil(Map.get(attrs, "thread")))
 
@@ -45,6 +44,8 @@ defmodule Eirinchan.Antispam do
           }
           |> Map.merge(dimensions)
 
+        if kind = opts[:lock_for], do: lock_post_scope(repo, kind)
+        now = DateTime.utc_now()
         with :ok <- evaluate_dimension_limits(repo, post, config, now) do
           evaluate_filters(repo, board, post, config, now)
         end
@@ -84,9 +85,7 @@ defmodule Eirinchan.Antispam do
     repo.transaction(fn ->
       # Check and account together across boards, but release before expensive
       # image/video preparation. Failed processing remains an attempt.
-      lock_post_scope(repo)
-
-      with :ok <- check_post(board, attrs, request, config, opts),
+      with :ok <- check_post(board, attrs, request, config, Keyword.put(opts, :lock_for, :upload)),
            {:ok, _entry} <- log_upload_attempt(board, attrs, request, opts) do
         :ok
       else
@@ -97,8 +96,11 @@ defmodule Eirinchan.Antispam do
     |> unwrap_transaction()
   end
 
-  @doc false
-  def lock_post_scope(repo), do: lock_antispam_scope(repo, "post")
+  defp lock_post_scope(repo, kind) do
+    start = System.monotonic_time()
+    lock_antispam_scope(repo, "post")
+    :telemetry.execute([:eirinchan, :antispam, :lock], %{wait: System.monotonic_time() - start}, %{kind: kind})
+  end
 
   def check_public_action(%BoardRecord{} = board, action, attrs, request, config, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)

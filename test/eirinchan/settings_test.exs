@@ -102,4 +102,25 @@ defmodule Eirinchan.SettingsTest do
     assert config.themes.page_enabled == ["catalog"]
     assert config.themes.default == "christmas"
   end
+
+  test "simultaneous additions to the same theme collection both survive" do
+    tasks =
+      for name <- ["one", "two"] do
+        Task.async(fn ->
+          Settings.upsert_theme(%{name: name, label: name, stylesheet: name <> ".css"})
+        end)
+      end
+
+    for task <- tasks, do: assert({:ok, _} = Task.await(task))
+    assert Enum.map(Settings.installed_themes(), & &1.name) == ["one", "two"]
+  end
+
+  test "independent patches merge and a stale full editor cannot erase a change" do
+    :ok = Settings.patch(%{threads_per_page: 9})
+    old = Settings.raw_instance_config_json()
+    :ok = Settings.patch(%{threads_per_page: 10})
+    :ok = Settings.patch(%{threads_preview: 3})
+    assert {:error, :stale} = Settings.update_instance_config_from_json(old, Settings.revision(old))
+    assert %{threads_per_page: 10, threads_preview: 3} = Settings.current_instance_config()
+  end
 end

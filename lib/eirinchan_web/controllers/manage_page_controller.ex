@@ -263,22 +263,11 @@ defmodule EirinchanWeb.ManagePageController do
   def bans_json(conn, params) do
     with {:ok, moderator} <- ensure_permission(conn, :view_banlist) do
       boards = Moderation.list_accessible_boards(moderator)
-      board_ids = Enum.map(boards, & &1.id)
-      boards_by_id = Map.new(boards, &{&1.id, &1})
       filters = ban_list_filters(params, moderator)
       page = positive_integer_param(params["page"], 1)
       page_size = ban_list_page_size(Settings.current_instance_config())
 
-      rows =
-        Bans.list_bans()
-        |> Enum.filter(&accessible_ban?(board_ids, &1))
-        |> maybe_filter_bans_to_moderated_boards(filters, board_ids)
-        |> maybe_filter_active_bans(filters)
-        |> Enum.map(&ban_list_row(&1, boards_by_id))
-        |> filter_ban_rows(filters["search"])
-        |> sort_ban_rows(params["sort_by"], params["sort_dir"])
-
-      case Pagination.paginate(rows, page, page_size) do
+      case EirinchanWeb.BanList.page(boards, filters, params, page, page_size) do
         {:ok, pagination} ->
           entries =
             if moderator.role == "admin",
@@ -289,7 +278,7 @@ defmodule EirinchanWeb.ManagePageController do
           |> put_resp_header("cache-control", "private, no-store")
           |> json(%{
             rows: entries,
-            pagination: ban_pagination_metadata(pagination)
+            pagination: EirinchanWeb.BanList.metadata(pagination)
           })
 
         {:error, :not_found} ->
@@ -322,9 +311,7 @@ defmodule EirinchanWeb.ManagePageController do
             selected_ban_ids(params)
 
           bans =
-            Bans.list_bans()
-            |> Enum.filter(&accessible_ban?(board_ids, &1))
-            |> Enum.filter(&(&1.id in ban_ids))
+            EirinchanWeb.BanList.selected(ban_ids, board_ids)
 
           with :ok <- authorize_ban_mutations(moderator, bans) do
             Enum.each(bans, fn ban ->
@@ -748,9 +735,9 @@ defmodule EirinchanWeb.ManagePageController do
     end
   end
 
-  def update_config(conn, %{"config_json" => config_json}) do
+  def update_config(conn, %{"config_json" => config_json} = params) do
     with {:ok, moderator} <- ensure_admin(conn),
-         {:ok, _config} <- Settings.update_instance_config_from_json(config_json) do
+         {:ok, _config} <- Settings.update_instance_config_from_json(config_json, params["revision"]) do
       ModerationAudit.log(conn, "Updated instance configuration", moderator: moderator)
 
       conn
@@ -762,6 +749,9 @@ defmodule EirinchanWeb.ManagePageController do
 
       {:error, :forbidden} ->
         render_config_error(conn, "Administrator access required.")
+
+      {:error, :stale} ->
+        render_config_error(conn, "Settings changed. Reload before editing again.", :conflict, config_json)
 
       {:error, :invalid_json} ->
         render_config_error(
@@ -1936,20 +1926,20 @@ defmodule EirinchanWeb.ManagePageController do
     with {:ok, moderator} <- ensure_moderator(conn),
          true <- PostView.can_view_ip?(moderator),
          {:ok, decoded_ip} <- decode_ip_param(ip),
-         {:ok, _result} <-
+         {:ok, result} <-
            Moderation.list_accessible_boards(moderator)
            |> then(
              &Eirinchan.Posts.moderate_delete_posts_by_ip(&1, decoded_ip,
                config_by_board: config_map(&1, EirinchanWeb.RequestMeta.request_host(conn))
              )
            ) do
-      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)}",
+      ModerationAudit.log(conn, "Deleted posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{ModerationAudit.deletion_summary(result)})",
         subject_ip: decoded_ip,
         moderator: moderator
       )
 
       conn
-      |> put_flash(:info, "Posts deleted for IP.")
+      |> put_flash(:info, "Posts deleted for IP. #{ModerationAudit.deletion_summary(result)}")
       |> redirect(to: "/manage/ip/#{IpCrypt.cloak_ip(decoded_ip)}/browser")
     else
       {:error, :unauthorized} ->
@@ -1968,18 +1958,18 @@ defmodule EirinchanWeb.ManagePageController do
          {:ok, board} <- load_accessible_board(moderator, uri),
          true <- PostView.can_view_ip?(moderator, board),
          {:ok, decoded_ip} <- decode_ip_param(ip),
-         {:ok, _result} <-
+         {:ok, result} <-
            Eirinchan.Posts.moderate_delete_posts_by_ip(board, decoded_ip,
              config: effective_board_config(board, EirinchanWeb.RequestMeta.request_host(conn))
            ) do
-      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)}",
+      ModerationAudit.log(conn, "Deleted board posts by IP #{IpCrypt.cloak_ip(decoded_ip)} (#{ModerationAudit.deletion_summary(result)})",
         subject_ip: decoded_ip,
         moderator: moderator,
         board: board
       )
 
       conn
-      |> put_flash(:info, "Posts deleted for IP.")
+      |> put_flash(:info, "Posts deleted for IP. #{ModerationAudit.deletion_summary(result)}")
       |> redirect(to: "/manage/boards/#{board.uri}/ip/#{IpCrypt.cloak_ip(decoded_ip)}/browser")
     else
       {:error, :unauthorized} ->
@@ -2838,7 +2828,7 @@ defmodule EirinchanWeb.ManagePageController do
       |> Map.put(:news_blotter_limit, limit)
       |> Map.put(:news_blotter_button_label, button_label)
 
-    case Settings.persist_instance_config(updated) do
+    case Settings.patch(Map.take(updated, [:news_blotter_entries, :news_blotter_limit, :news_blotter_button_label])) do
       :ok -> {:ok, updated}
       {:error, _reason} -> {:error, :invalid_config}
     end
@@ -2930,7 +2920,7 @@ defmodule EirinchanWeb.ManagePageController do
 
     updated = Map.put(config, :global_message, if(body == "", do: false, else: body))
 
-    case Settings.persist_instance_config(updated) do
+    case Settings.patch(Map.take(updated, [:global_message])) do
       :ok -> {:ok, updated}
       {:error, _reason} -> {:error, :invalid_config}
     end
@@ -3053,6 +3043,7 @@ defmodule EirinchanWeb.ManagePageController do
     |> render(:config,
       moderator: conn.assigns[:current_moderator],
       config_json: config_json,
+      revision: conn.params["revision"],
       error: message
     )
   end
@@ -3173,80 +3164,6 @@ defmodule EirinchanWeb.ManagePageController do
     |> Pagination.page_size(@ban_list_page_size_default, max: @ban_list_page_size_max)
   end
 
-  defp maybe_filter_bans_to_moderated_boards(bans, %{"only_mine" => "1"}, board_ids),
-    do: Enum.filter(bans, &(&1.board_id in board_ids))
-
-  defp maybe_filter_bans_to_moderated_boards(bans, _filters, _board_ids), do: bans
-
-  defp maybe_filter_active_bans(bans, %{"only_not_expired" => "1"}),
-    do: Enum.filter(bans, &Bans.active?/1)
-
-  defp maybe_filter_active_bans(bans, _filters), do: bans
-
-  defp filter_ban_rows(rows, ""), do: rows
-
-  defp filter_ban_rows(rows, search) do
-    terms = String.split(String.downcase(search), ~r/\s+/, trim: true)
-
-    Enum.filter(rows, fn row ->
-      Enum.all?(terms, &ban_row_matches_term?(row, &1))
-    end)
-  end
-
-  defp ban_row_matches_term?(row, term) do
-    {fields, needle} =
-      case Regex.run(~r/^(mask|reason|board|staff|message):(.*)$/, term) do
-        [_, field, value] -> {[field], value}
-        _ -> {["mask", "reason", "board", "staff", "message"], term}
-      end
-
-    Enum.any?(fields, fn field ->
-      row
-      |> ban_row_search_value(field)
-      |> String.downcase()
-      |> String.contains?(needle)
-    end)
-  end
-
-  defp ban_row_search_value(row, "mask"), do: to_string(row.mask || "")
-  defp ban_row_search_value(row, "reason"), do: to_string(row.reason || "")
-  defp ban_row_search_value(row, "board"), do: to_string(row.board || "")
-  defp ban_row_search_value(row, "staff"), do: to_string(row.staff || "")
-  defp ban_row_search_value(row, "message"), do: to_string(row.message || "")
-
-  defp sort_ban_rows(rows, sort_by, sort_dir)
-       when sort_by in ["mask", "reason", "board", "created"] do
-    direction = if sort_dir == "desc", do: :desc, else: :asc
-
-    Enum.sort_by(rows, &ban_row_sort_value(&1, sort_by), direction)
-  end
-
-  defp sort_ban_rows(rows, _sort_by, _sort_dir), do: rows
-
-  defp ban_row_sort_value(row, "mask"), do: String.downcase(to_string(row.mask || ""))
-  defp ban_row_sort_value(row, "reason"), do: String.downcase(to_string(row.reason || ""))
-  defp ban_row_sort_value(row, "board"), do: String.downcase(to_string(row.board || ""))
-  defp ban_row_sort_value(row, "created"), do: row.created || 0
-
-  defp ban_pagination_metadata(pagination) do
-    page_items =
-      1..pagination.total_pages
-      |> Enum.map(&%{num: &1})
-      |> Pagination.window(pagination.page)
-      |> Enum.map(fn
-        :ellipsis -> nil
-        page -> page.num
-      end)
-
-    %{
-      page: pagination.page,
-      page_size: pagination.page_size,
-      total_entries: pagination.total_entries,
-      total_pages: pagination.total_pages,
-      page_items: page_items
-    }
-  end
-
   defp selected_ban_ids(params) do
     direct_ids =
       params
@@ -3265,37 +3182,6 @@ defmodule EirinchanWeb.ManagePageController do
 
     (direct_ids ++ keyed_ids)
     |> Enum.uniq()
-  end
-
-  defp ban_list_row(ban, boards_by_id) do
-    board = Map.get(boards_by_id, ban.board_id, ban.board)
-    masked_ip = EirinchanWeb.IpPresentation.display_ip(ban.ip_subnet, nil)
-    exact_ip? = is_binary(ban.ip_subnet) and not String.contains?(ban.ip_subnet, "/")
-    cloak = Eirinchan.IpCrypt.cloak_ip(ban.ip_subnet)
-
-    %{
-      id: ban.id,
-      access: true,
-      active: ban.active,
-      single_addr: exact_ip?,
-      masked: false,
-      mask: masked_ip,
-      reason: ban.reason || "",
-      board: if(board, do: board.uri, else: nil),
-      created: DateTime.to_unix(ban.inserted_at),
-      expires: ban.expires_at && DateTime.to_unix(ban.expires_at),
-      username: ban.mod_user && ban.mod_user.username,
-      staff: ban.mod_user && ban.mod_user.username,
-      vstaff: false,
-      seen: 0,
-      message: "",
-      history_url:
-        if(exact_ip?,
-          do: "/manage/ip/#{cloak}/browser",
-          else: nil
-        ),
-      edit_url: "/manage/bans/#{ban.id}/browser"
-    }
   end
 
   defp accessible_ban?(board_ids, ban) do
@@ -3409,21 +3295,12 @@ defmodule EirinchanWeb.ManagePageController do
     BoardRuntime.config_map(boards, host)
   end
 
-  defp accessible_reports(%{role: "admin"}), do: Reports.list_reports()
+  defp scope_ids(%{role: "admin"}), do: nil
+  defp scope_ids(moderator), do: Enum.map(Moderation.list_accessible_boards(moderator), & &1.id)
 
-  defp accessible_reports(moderator) do
-    board_ids =
-      moderator
-      |> Moderation.list_accessible_boards()
-      |> Enum.map(& &1.id)
-      |> MapSet.new()
-
-    Reports.list_reports()
-    |> Enum.filter(&MapSet.member?(board_ids, &1.board_id))
-  end
-
+  defp accessible_reports(moderator), do: Reports.list_reports(nil, board_ids: scope_ids(moderator))
   defp accessible_report_count(nil), do: 0
-  defp accessible_report_count(moderator), do: moderator |> accessible_reports() |> length()
+  defp accessible_report_count(moderator), do: Reports.list_reports(nil, board_ids: scope_ids(moderator), count: true)
 
   defp accessible_report_for_post(moderator, post_id) do
     accessible_reports(moderator)
@@ -3440,23 +3317,9 @@ defmodule EirinchanWeb.ManagePageController do
 
   defp authorize_report(_moderator, _report), do: {:error, :not_found}
 
-  defp accessible_appeals(%{role: "admin"}), do: Bans.list_appeals(status: "open")
-
-  defp accessible_appeals(moderator) do
-    board_ids =
-      moderator
-      |> Moderation.list_accessible_boards()
-      |> Enum.map(& &1.id)
-      |> MapSet.new()
-
-    Bans.list_appeals(status: "open")
-    |> Enum.filter(fn appeal ->
-      appeal.ban && MapSet.member?(board_ids, appeal.ban.board_id)
-    end)
-  end
-
+  defp accessible_appeals(moderator), do: Bans.list_appeals(status: "open", board_ids: scope_ids(moderator))
   defp accessible_appeal_count(nil), do: 0
-  defp accessible_appeal_count(moderator), do: moderator |> accessible_appeals() |> length()
+  defp accessible_appeal_count(moderator), do: Bans.list_appeals(status: "open", board_ids: scope_ids(moderator), count: true)
 
   defp recent_post_entries(posts, boards, conn) do
     BrowserEntries.post_entries(posts, boards, conn)

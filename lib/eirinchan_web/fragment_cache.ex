@@ -24,6 +24,33 @@ defmodule EirinchanWeb.FragmentCache do
     fetch_or_store(key, fun, @retry_attempts)
   end
 
+  # Capture one generation before loading the missing values together.
+  # A concurrent invalidation fences the entire batch.
+  def fetch_many(keys, load) do
+    ensure_table()
+
+    {hits, missing} =
+      Enum.reduce(keys, {%{}, []}, fn key, {hits, missing} ->
+        case lookup_fresh(key) do
+          {:ok, {:hit, value}} -> {Map.put(hits, key, value), missing}
+          _ -> {hits, [key | missing]}
+        end
+      end)
+
+    if missing == [] do
+      hits
+    else
+      generation = owner_call(:generation, @retry_attempts)
+      values = load.(missing)
+
+      Enum.each(values, fn {key, value} ->
+        owner_call({:store_if_current, key, value, generation}, @retry_attempts)
+      end)
+
+      Map.merge(hits, values)
+    end
+  end
+
   def clear, do: clear(@retry_attempts)
 
   def delete_namespace(namespace), do: delete_namespaces([namespace])
@@ -205,19 +232,13 @@ defmodule EirinchanWeb.FragmentCache do
   end
 
   defp delete_namespaces_unsafe(namespaces) do
-    @table
-    |> :ets.tab2list()
-    |> Enum.each(fn {key, _inserted_at, _value} ->
-      if namespaced_key?(key, namespaces), do: :ets.delete(@table, key)
-    end)
-
+    # Match on the key inside ETS without copying cached thread trees.
+    clauses = for namespace <- namespaces do
+      {{:"$1", :_, :_}, [{:"=:=", {:element, 1, :"$1"}, {:const, namespace}}], [true]}
+    end
+    :ets.select_delete(@table, clauses)
     :ok
   end
-
-  defp namespaced_key?(key, namespaces) when is_tuple(key) and tuple_size(key) > 0,
-    do: MapSet.member?(namespaces, elem(key, 0))
-
-  defp namespaced_key?(_key, _namespace), do: false
 
   defp key_namespace(key) when is_tuple(key) and tuple_size(key) > 0,
     do: {:tuple, elem(key, 0)}

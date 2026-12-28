@@ -17,8 +17,8 @@ defmodule Eirinchan.ImportExportTest do
       )
 
     {:ok, payload} = ImportExport.export(repo: Repo)
-    assert get_in(payload, ["tables", "boards"]) != []
-    assert get_in(payload, ["tables", "posts"]) != []
+    assert get_in(payload, [:tables, "boards"]) != []
+    assert get_in(payload, [:tables, "posts"]) != []
 
     Repo.delete_all(Eirinchan.Posts.Post)
     Repo.delete_all(Eirinchan.Boards.BoardRecord)
@@ -80,6 +80,36 @@ defmodule Eirinchan.ImportExportTest do
 
     assert {:ok, %{"boards" => 1}} = ImportExport.import_data(payload, repo: Repo)
     assert Repo.get!(Eirinchan.Boards.BoardRecord, 9002).next_public_post_id == 1
+  end
+
+  test "portable files round trip across batches and preserve a previous file on failure" do
+    dir = Eirinchan.Scratch.directory()
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    rows =
+      for i <- 1..501,
+          do: %{uri: "batch#{i}", title: "Example", inserted_at: now, updated_at: now}
+
+    Repo.insert_all(Eirinchan.Boards.BoardRecord, rows)
+    path = Path.join(dir, "export.json")
+    assert {:ok, {:ok, ^path}} = Repo.transaction(fn -> ImportExport.export_file(path) end)
+    assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+
+    assert_raise RuntimeError, fn ->
+      Eirinchan.SecureFile.atomic_write(path, fn _io -> raise "interrupted" end)
+    end
+
+    assert File.ls!(dir) == ["export.json"]
+    Repo.delete_all(Eirinchan.Boards.BoardRecord)
+    assert {:ok, %{"boards" => 501}} = ImportExport.import_file(path)
+  end
+
+  test "rejects incompatible versions and tables before writing" do
+    assert {:error, :unsupported_version} = ImportExport.import_data(%{version: 2, tables: %{}})
+    assert {:error, :invalid_payload} = ImportExport.import_data(%{tables: %{"unknown" => []}})
+
+    assert {:error, :invalid_payload} =
+             ImportExport.import_data(%{tables: %{"boards" => [%{"missing" => 1}]}})
   end
 
   test "mysql dump analysis reports supported and unsupported tables" do

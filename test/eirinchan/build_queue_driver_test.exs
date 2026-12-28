@@ -43,8 +43,17 @@ defmodule Eirinchan.BuildQueueDriverTest do
 
   test "filesystem queue persists attempts and archives terminal failures" do
     board = board_fixture()
-    root = Path.join(System.tmp_dir!(), "eirinchan-queue-retries-#{System.unique_integer([:positive])}")
-    config = %{queue: %{enabled: "fs", path: root, max_attempts: 2}, lock: %{enabled: "fs", path: root <> "-locks"}}
+
+    root =
+      Path.join(
+        System.tmp_dir!(),
+        "eirinchan-queue-retries-#{System.unique_integer([:positive])}"
+      )
+
+    config = %{
+      queue: %{enabled: "fs", path: root, max_attempts: 2},
+      lock: %{enabled: "fs", path: root <> "-locks"}
+    }
 
     on_exit(fn ->
       _ = File.rm_rf(root)
@@ -66,8 +75,15 @@ defmodule Eirinchan.BuildQueueDriverTest do
   end
 
   test "filesystem queue rejects driver metadata outside its configured root" do
-    root = Path.join(System.tmp_dir!(), "eirinchan-queue-root-#{System.unique_integer([:positive])}")
-    outside = Path.join(System.tmp_dir!(), "eirinchan-queue-outside-#{System.unique_integer([:positive])}.json")
+    root =
+      Path.join(System.tmp_dir!(), "eirinchan-queue-root-#{System.unique_integer([:positive])}")
+
+    outside =
+      Path.join(
+        System.tmp_dir!(),
+        "eirinchan-queue-outside-#{System.unique_integer([:positive])}.json"
+      )
+
     config = %{queue: %{enabled: "fs", path: root}, lock: %{enabled: "none"}}
     File.write!(outside, "do not remove")
 
@@ -102,7 +118,7 @@ defmodule Eirinchan.BuildQueueDriverTest do
     assert {:ok, _job} = BuildQueue.enqueue_indexes(board)
 
     pending =
-      Repo.all(from job in Job, where: job.board_id == ^board.id and job.status == "pending")
+      Repo.all(from(job in Job, where: job.board_id == ^board.id and job.status == "pending"))
 
     assert Enum.count(pending, &(&1.kind == "thread" and &1.thread_id == 123)) == 1
     assert Enum.count(pending, &(&1.kind == "indexes")) == 1
@@ -124,5 +140,87 @@ defmodule Eirinchan.BuildQueueDriverTest do
     assert failed.attempts == 2
     assert failed.finished_at
     assert BuildQueue.list_pending(board_id: board.id) == []
+  end
+
+  test "a running build retains new requests and exceptions release the claim" do
+    board = board_fixture()
+    c = Eirinchan.Runtime.Config.compose()
+    opts = [board: board, config: c]
+    {:ok, _} = BuildQueue.enqueue_indexes(board)
+
+    assert %{processed: 1} =
+             Eirinchan.Build.process_pending(
+               [
+                 index_builder: fn _, _ ->
+                   {:ok, _} = BuildQueue.enqueue_indexes(board)
+                   :ok
+                 end
+               ] ++ opts
+             )
+
+    assert [_] = BuildQueue.list_pending()
+
+    assert %{failed: 1} =
+             Eirinchan.Build.process_pending(
+               [index_builder: fn _, _ -> raise "failed" end] ++ opts
+             )
+
+    assert [%{attempts: 1}] = BuildQueue.list_pending()
+  end
+
+  test "an immediate drain picks up a newer snapshot without waiting for maintenance" do
+    board = board_fixture()
+    {:ok, _} = BuildQueue.enqueue_indexes(board)
+    builder = fn _, _ ->
+      unless Process.put(:built_once, true), do: BuildQueue.enqueue_indexes(board)
+      :ok
+    end
+
+    assert %{processed: 2, failed: 0} =
+             Eirinchan.Build.process_pending(board: board, config: Eirinchan.Runtime.Config.compose(),
+               index_builder: builder, follow_up: true)
+    assert [] == BuildQueue.list_pending(board_id: board.id)
+  end
+
+  test "expired database claims count toward the retry limit" do
+    board = board_fixture()
+    {:ok, job} = BuildQueue.enqueue_indexes(board)
+    {:ok, running} = BuildQueue.mark_running(job)
+    past = DateTime.add(DateTime.utc_now(), -1000)
+    Repo.update_all(from(j in Job, where: j.id == ^running.id), set: [started_at: past])
+    [expired] = BuildQueue.list_pending(board_id: board.id)
+    assert {:error, _} = BuildQueue.mark_running(expired, max_attempts: 1)
+    assert Repo.get!(Job, job.id).status == "failed"
+    assert {:error, :stale_claim} = BuildQueue.mark_done(running)
+  end
+
+  test "expired filesystem claims cannot delete a successor's file" do
+    board = board_fixture()
+    opts = [config: %{queue: %{enabled: "fs", path: Eirinchan.Scratch.directory()}}]
+    {:ok, _} = BuildQueue.enqueue_indexes(board, opts)
+    [job] = BuildQueue.list_pending(opts)
+    {:ok, running} = BuildQueue.mark_running(job, opts)
+    File.touch!(running.driver_meta.path, System.system_time(:second) - 1000)
+    assert [%{attempts: 1} = next] = BuildQueue.list_pending(opts)
+    {:ok, current} = BuildQueue.mark_running(next, opts)
+    assert {:error, _} = BuildQueue.mark_done(running, opts)
+    assert {:ok, _} = BuildQueue.mark_done(current, opts)
+  end
+
+  test "a filesystem drain uses the same driver throughout" do
+    root = Path.join(System.tmp_dir!(), "queue-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(root) end)
+    b = board_fixture()
+    c = %{queue: %{enabled: "fs", path: root}}
+    {:ok, _} = BuildQueue.enqueue_indexes(b, config: c)
+
+    assert %{processed: 1} =
+             Eirinchan.Build.process_pending(
+               board: b,
+               config: c,
+               index_builder: fn _, _ -> :ok end
+             )
+
+    assert [] = BuildQueue.list_pending(config: c)
   end
 end

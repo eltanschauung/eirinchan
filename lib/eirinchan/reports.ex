@@ -44,7 +44,7 @@ defmodule Eirinchan.Reports do
     end
   end
 
-  @spec list_reports(BoardRecord.t() | nil, keyword()) :: [Report.t()]
+  @spec list_reports(BoardRecord.t() | nil, keyword()) :: [Report.t()] | non_neg_integer()
   def list_reports(board \\ nil, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
 
@@ -60,7 +60,12 @@ defmodule Eirinchan.Reports do
         nil -> base
       end
 
-    repo.all(query)
+    query = case opts[:board_ids] do
+      nil -> query
+      ids -> from b in query, where: b.board_id in ^ids
+    end
+
+    if opts[:count], do: repo.aggregate(query, :count), else: repo.all(query)
   end
 
   @spec get_report(String.t() | integer(), keyword()) :: Report.t() | nil

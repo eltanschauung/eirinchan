@@ -14,15 +14,15 @@ defmodule EirinchanWeb.BoardRuntime do
   def board_config(%BoardRecord{} = board_record, request_host_or_conn, opts \\ []) do
     instance_config = Keyword.get_lazy(opts, :instance_config, &Settings.current_instance_config/0)
     runtime_paths? = Keyword.get(opts, :runtime_paths?, false)
-    overrides = Config.normalize_override_keys(board_record.config_overrides || %{})
+    overrides = board_record.config_overrides || %{}
     browser_timezone = Keyword.get(opts, :browser_timezone, viewer_timezone(request_host_or_conn))
     browser_timezone_offset_minutes =
       Keyword.get(opts, :browser_timezone_offset_minutes, viewer_timezone_offset(request_host_or_conn))
 
     board =
-      board_record
-      |> BoardRecord.to_board()
-      |> maybe_with_runtime_paths(instance_config, runtime_paths?)
+      Keyword.get_lazy(opts, :runtime_board, fn ->
+        board_record |> BoardRecord.to_board() |> maybe_with_runtime_paths(instance_config, runtime_paths?)
+      end)
 
     Config.compose(nil, instance_config, overrides,
       board: board,
