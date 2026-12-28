@@ -1311,39 +1311,41 @@ defmodule Eirinchan.Posts do
   defp build_thread_summaries(threads, board, config, repo, opts) do
     include_replies = Keyword.get(opts, :include_replies, true)
 
-    Enum.map(threads, fn thread ->
+    entries = Enum.map(threads, fn thread ->
       stats = thread_summary_stats(thread)
-      preview_count = if include_replies, do: thread_preview_count(thread, config), else: 0
-
-      FragmentCache.fetch_or_store(
-        thread_summary_cache_key(thread, stats, preview_count, include_replies, config),
-        fn ->
-          replies =
-            if include_replies do
-              fetch_preview_replies(repo, board.id, thread.id, preview_count)
-            else
-              []
-            end
-
-          build_thread_summary(thread, replies, stats, config)
-        end
-      )
+      limit = if include_replies, do: thread_preview_count(thread, config), else: 0
+      key = thread_summary_cache_key(thread, stats, limit, include_replies, config)
+      {key, {thread, stats, limit}}
     end)
+    by_key = Map.new(entries)
+    summaries = FragmentCache.fetch_many(Map.keys(by_key), fn keys ->
+      missing = Map.take(by_key,keys)
+      replies = preview_replies(repo,board.id,Map.values(missing))
+      Map.new(missing, fn {key,{thread,stats,limit}} ->
+        tail = Map.get(replies,thread.id,[]) |> Enum.take(limit) |> Enum.reverse()
+        {key,build_thread_summary(thread,tail,stats,config)}
+      end)
+    end)
+    Enum.map(entries,fn {key,_} -> Map.fetch!(summaries,key) end)
   end
 
-  defp fetch_preview_replies(repo, board_id, thread_id, preview_count)
-       when is_integer(preview_count) and preview_count > 0 do
-    repo.all(
-      from post in Post,
-        where: post.board_id == ^board_id and post.thread_id == ^thread_id,
-        order_by: [desc: post.inserted_at, desc: post.id],
-        limit: ^preview_count
-    )
-    |> repo.preload(:extra_files)
-    |> Enum.reverse()
+  defp preview_replies(repo,board_id,entries) do
+    ids = for {thread,_,n} <- entries, n > 0, do: thread.id
+    if ids == [] do
+      %{}
+    else
+      count = entries |> Enum.map(&elem(&1,2)) |> Enum.max()
+      tail = from p in Post,
+        where: p.board_id == ^board_id and p.thread_id == parent_as(:target).thread_id,
+        order_by: [desc: p.inserted_at,desc: p.id], limit: ^count
+      from(t in fragment("SELECT unnest(?) AS thread_id",type(^ids,{:array,:id})),
+        as: :target, inner_lateral_join: r in subquery(tail), on: true,
+        order_by: [desc: r.inserted_at,desc: r.id], select: r)
+      |> repo.all()
+      |> repo.preload(:extra_files)
+      |> Enum.group_by(& &1.thread_id)
+    end
   end
-
-  defp fetch_preview_replies(_repo, _board_id, _thread_id, _preview_count), do: []
 
   defp build_thread_summary(thread, replies, stats, config) do
     reply_count = stats.reply_count

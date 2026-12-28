@@ -24,6 +24,33 @@ defmodule EirinchanWeb.FragmentCache do
     fetch_or_store(key, fun, @retry_attempts)
   end
 
+  # Capture one generation before loading the missing values together.
+  # A concurrent invalidation fences the entire batch.
+  def fetch_many(keys, load) do
+    ensure_table()
+
+    {hits, missing} =
+      Enum.reduce(keys, {%{}, []}, fn key, {hits, missing} ->
+        case lookup_fresh(key) do
+          {:ok, {:hit, value}} -> {Map.put(hits, key, value), missing}
+          _ -> {hits, [key | missing]}
+        end
+      end)
+
+    if missing == [] do
+      hits
+    else
+      generation = owner_call(:generation, @retry_attempts)
+      values = load.(missing)
+
+      Enum.each(values, fn {key, value} ->
+        owner_call({:store_if_current, key, value, generation}, @retry_attempts)
+      end)
+
+      Map.merge(hits, values)
+    end
+  end
+
   def clear, do: clear(@retry_attempts)
 
   def delete_namespace(namespace), do: delete_namespaces([namespace])
