@@ -1,30 +1,24 @@
 defmodule Eirinchan.Posts do
   @moduledoc """
-  Minimal posting pipeline for OP and reply creation.
+  Board posts, threads, and moderation. Submission owns the creation pipeline.
   """
 
   import Ecto.Query, only: [from: 2, subquery: 1]
 
-  alias Eirinchan.Antispam
   alias Eirinchan.Build
   alias Eirinchan.Boards
   alias Eirinchan.Boards.{Board, BoardRecord}
-  alias Eirinchan.EmojiShortcodes
+  alias Eirinchan.Posts.{PublicInput, Submission, Text}
   alias Eirinchan.Posts.Cite
-  alias Eirinchan.Posts.Email, as: PostsEmail
-  alias Eirinchan.Posts.Flags, as: PostsFlags
-  alias Eirinchan.Posts.Metadata, as: PostsMetadata
   alias Eirinchan.Posts.PublicIds
   alias Eirinchan.Posts.RequestGuards, as: PostsRequestGuards
   alias Eirinchan.Posts.ThreadLookup, as: PostsThreadLookup
-  alias Eirinchan.Posts.Validation, as: PostsValidation
   alias Eirinchan.Posts.Moderation, as: PostsModeration
   alias Eirinchan.Posts.NntpReference
   alias Eirinchan.Posts.Post
   alias Eirinchan.Posts.PostFile
   alias Eirinchan.Posts.Persistence, as: PostsPersistence
   alias Eirinchan.Posts.Pruning, as: PostsPruning
-  alias Eirinchan.Posts.UploadPreparation, as: PostsUploadPreparation
   alias Eirinchan.Pagination
   alias Eirinchan.Repo
   alias Eirinchan.Runtime.Config
@@ -35,13 +29,13 @@ defmodule Eirinchan.Posts do
   alias Eirinchan.ModerationLog
   alias EirinchanWeb.FragmentCache
 
-  @slow_post_log_ms 750
-
   @doc "Creates a post from untrusted public form input; internal metadata is always derived."
   def create_public_post(%BoardRecord{} = board, attrs, opts \\ []) do
-    config = Keyword.get(opts, :config, Config.compose())
-    attrs = attrs |> normalize_attrs() |> Eirinchan.Posts.PublicInput.filter(config)
-    create_post(board, attrs, Keyword.put(opts, :config, config))
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
+
+    with {:ok, attrs} <- PublicInput.prepare(normalize_attrs(attrs), config) do
+      Submission.create(board, attrs, config, opts, &maybe_prune_threads/4)
+    end
   end
 
   @doc """
@@ -96,286 +90,8 @@ defmodule Eirinchan.Posts do
              | :upload_failed}
           | {:error, Ecto.Changeset.t()}
   def create_post(%BoardRecord{} = board, attrs, opts \\ []) do
-    repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
-    request = Keyword.get(opts, :request, %{})
-    upload_preparer = Keyword.get(opts, :upload_preparer, PostsUploadPreparation)
-    attrs = normalize_attrs(attrs)
-
-    upload_attempt? =
-      PostsUploadPreparation.has_upload?(attrs) or
-        PostsUploadPreparation.remote_upload_requested?(attrs)
-
-    thread_param = blank_to_nil(Map.get(attrs, "thread"))
-    op? = is_nil(thread_param)
-    total_started_at = System.monotonic_time(:microsecond)
-
-    with {:ok, attrs} <- PostsUploadPreparation.normalize_embed(attrs, config) do
-      now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-
-      {request_guards_us, request_guards_result} =
-        timed(fn ->
-          with :ok <- PostsRequestGuards.validate_post_button(op?, attrs, config),
-               :ok <- PostsRequestGuards.validate_referer(request, config, board),
-               :ok <- PostsRequestGuards.validate_hidden_input(attrs, config, request, board),
-               :ok <-
-                 PostsRequestGuards.validate_antispam_question(op?, attrs, config, request, board),
-               :ok <-
-                 PostsRequestGuards.validate_captcha(attrs, config, request, board, op?,
-                   repo: repo
-                 ),
-               :ok <- PostsRequestGuards.validate_board_lock(config, request, board) do
-            :ok
-          end
-        end)
-
-      {thread_lookup_us, thread_result} =
-        timed_continue(request_guards_result, fn ->
-          if op? do
-            {:ok, %{attrs: attrs, thread: nil}}
-          else
-            case PostsThreadLookup.fetch_thread(board, thread_param, repo) do
-              {:ok, thread} -> {:ok, %{attrs: attrs, thread: thread}}
-              error -> error
-            end
-          end
-        end)
-
-      {thread_guard_us, thread_guard_result} =
-        timed_continue(thread_result, fn %{thread: thread} = context ->
-          case PostsRequestGuards.validate_thread_lock(thread, request, board) do
-            :ok -> {:ok, context}
-            error -> error
-          end
-        end)
-
-      {validation_base_us, validation_base_result} =
-        timed_continue(thread_guard_result, fn %{attrs: attrs} = context ->
-          with :ok <- PostsValidation.validate_body(op?, attrs, config),
-               :ok <- PostsValidation.validate_body_limits(attrs, config),
-               {:ok, _poll} <- Eirinchan.Polls.Command.parse(Map.get(attrs, "body")) do
-            {:ok, context}
-          end
-        end)
-
-      {abuse_guards_us, abuse_guards_result} =
-        timed_continue(validation_base_result, fn %{attrs: attrs} = context ->
-          with :ok <- PostsRequestGuards.validate_ipaccess(attrs, request, config, board),
-               :ok <- PostsRequestGuards.validate_ban(attrs, request, board, config) do
-            {:ok, context}
-          end
-        end)
-
-      {dnsbl_us, dnsbl_result} =
-        timed_continue(abuse_guards_result, fn %{attrs: attrs} = context ->
-          case PostsRequestGuards.validate_dnsbl(attrs, request, config) do
-            :ok -> {:ok, context}
-            error -> error
-          end
-        end)
-
-      {upload_preflight_us, upload_preflight_result} =
-        timed_continue(dnsbl_result, fn %{attrs: attrs} = context ->
-          with :ok <- PostsValidation.validate_upload_preflight(op?, attrs, config, request),
-               :ok <-
-                 PostsRequestGuards.validate_ipaccess_time(attrs, request, config, repo: repo) do
-            {:ok, context}
-          end
-        end)
-
-      {metadata_us, metadata_result} =
-        timed_continue(upload_preflight_result, fn %{attrs: attrs, thread: thread} ->
-          case normalize_post_metadata(attrs, config, request, op?) do
-            {:ok, normalized_attrs} -> {:ok, %{attrs: normalized_attrs, thread: thread}}
-            error -> error
-          end
-        end)
-
-      {antispam_us, antispam_result} =
-        timed_continue(metadata_result, fn %{attrs: attrs} = context ->
-          with :ok <- Eirinchan.Polls.check_creation(attrs, request, config, repo),
-               :ok <- Antispam.check_post(board, attrs, request, config, repo: repo) do
-            {:ok, context}
-          end
-        end)
-
-      {reply_limit_us, reply_limit_result} =
-        timed_continue(antispam_result, fn %{thread: thread} = context ->
-          case PostsValidation.validate_reply_limit(board, thread, config, repo) do
-            :ok -> {:ok, context}
-            error -> error
-          end
-        end)
-
-      {attempt_accounting_us, attempt_accounting_result} =
-        timed_continue(reply_limit_result, fn context ->
-          if upload_attempt? do
-            case Antispam.reserve_upload_attempt(board, context.attrs, request, config,
-                   repo: repo
-                 ) do
-              :ok -> {:ok, context}
-              {:error, reason} -> {:error, reason}
-            end
-          else
-            {:ok, context}
-          end
-        end)
-
-      {prepare_us, prepare_result} =
-        timed_continue(attempt_accounting_result, fn %{attrs: attrs, thread: thread} ->
-          case upload_preparer.prepare_uploads(attrs, config, op?: op?) do
-            {:ok, prepared_attrs} -> {:ok, %{attrs: prepared_attrs, thread: thread}}
-            error -> error
-          end
-        end)
-
-      {media_validation_us, media_validation_result} =
-        timed_continue(prepare_result, fn %{attrs: attrs} = context ->
-          with :ok <- PostsValidation.validate_upload(op?, attrs, config, request),
-               :ok <- PostsValidation.validate_image_dimensions(attrs, config),
-               :ok <-
-                 PostsRequestGuards.validate_ipaccess_upload(attrs, request, config, board) do
-            {:ok, context}
-          end
-        end)
-
-      {image_limit_us, image_limit_result} =
-        timed_continue(media_validation_result, fn %{attrs: attrs, thread: thread} = context ->
-          case PostsValidation.validate_image_limit(board, thread, attrs, config, repo) do
-            :ok -> {:ok, context}
-            error -> error
-          end
-        end)
-
-      {duplicate_upload_us, validation_result} =
-        timed_continue(image_limit_result, fn %{attrs: attrs, thread: thread} = context ->
-          case PostsValidation.validate_duplicate_upload(board, thread, attrs, config, repo) do
-            :ok -> {:ok, context}
-            error -> error
-          end
-        end)
-
-      stages = [
-        {"request_guards", request_guards_result},
-        {"thread_lookup", thread_result},
-        {"thread_lock", thread_guard_result},
-        {"validation_base", validation_base_result},
-        {"abuse_guards", abuse_guards_result},
-        {"dnsbl", dnsbl_result},
-        {"upload_preflight", upload_preflight_result},
-        {"metadata", metadata_result},
-        {"antispam", antispam_result},
-        {"reply_limit", reply_limit_result},
-        {"attempt_accounting", attempt_accounting_result},
-        {"upload_prepare", prepare_result},
-        {"media_validation", media_validation_result},
-        {"image_limit", image_limit_result},
-        {"duplicate_upload", validation_result}
-      ]
-
-      timings = %{
-        prepare_us: prepare_us,
-        request_guards_us: request_guards_us + thread_guard_us + abuse_guards_us,
-        metadata_us: metadata_us,
-        antispam_us: antispam_us + attempt_accounting_us,
-        validation_base_us: validation_base_us + upload_preflight_us + media_validation_us,
-        validation_queries_us:
-          dnsbl_us + thread_lookup_us + reply_limit_us + image_limit_us + duplicate_upload_us,
-        dnsbl_us: dnsbl_us,
-        thread_lookup_us: thread_lookup_us,
-        reply_limit_us: reply_limit_us,
-        image_limit_us: image_limit_us,
-        duplicate_upload_us: duplicate_upload_us,
-        persistence_us: nil,
-        pruning_us: 0,
-        build_dispatch_us: 0
-      }
-
-      result =
-        case validation_result do
-          {:ok, %{attrs: attrs, thread: thread}} ->
-            {persistence_us, persistence_result} =
-              timed(fn ->
-                PostsPersistence.create_post_record(
-                  board,
-                  thread,
-                  attrs,
-                  request,
-                  repo,
-                  config,
-                  now,
-                  upload_attempt?,
-                  fn ->
-                    maybe_bump_thread(thread, attrs, config, repo, now)
-                    maybe_cycle_thread(board, thread, config, repo)
-                    :ok
-                  end
-                )
-              end)
-
-            case persistence_result do
-              {:ok, post} ->
-                {pruning_us, _} = timed(fn -> maybe_prune_threads(board, post, config, repo) end)
-
-                {build_dispatch_us, _} =
-                  timed(fn ->
-                    Build.rebuild_after_post(board, post, config: config, repo: repo)
-                  end)
-
-                success = {:ok, post, %{noko: false}}
-
-                maybe_log_slow_post(
-                  board,
-                  attrs,
-                  total_started_at,
-                  %{
-                    timings
-                    | persistence_us: persistence_us,
-                      pruning_us: pruning_us,
-                      build_dispatch_us: build_dispatch_us
-                  },
-                  success,
-                  config,
-                  validation_failure_stage(stages)
-                )
-
-                success
-
-              {:error, reason} ->
-                maybe_log_slow_post(
-                  board,
-                  attrs,
-                  total_started_at,
-                  %{timings | persistence_us: persistence_us},
-                  {:error, reason},
-                  config,
-                  "persistence"
-                )
-
-                {:error, reason}
-            end
-
-          {:error, reason} ->
-            maybe_log_slow_post(
-              board,
-              attrs,
-              total_started_at,
-              timings,
-              {:error, reason},
-              config,
-              validation_failure_stage(stages)
-            )
-
-            {:error, reason}
-        end
-
-      case prepare_result do
-        {:ok, %{attrs: prepared_attrs}} -> upload_preparer.cleanup_uploads(prepared_attrs)
-        _ -> :ok
-      end
-
-      result
-    end
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
+    Submission.create(board, normalize_attrs(attrs), config, opts, &maybe_prune_threads/4)
   end
 
   @spec update_thread_state(BoardRecord.t(), String.t() | integer(), map(), keyword()) ::
@@ -634,22 +350,27 @@ defmodule Eirinchan.Posts do
 
     with {:ok, %Post{} = thread} <-
            PostsThreadLookup.fetch_thread_by_internal_id(board, thread_id, repo) do
-      metrics = thread_metrics(repo, board.id, thread.id)
-
-      thread
-      |> Ecto.Changeset.change(
-        cached_reply_count: metrics.reply_count,
-        cached_image_count: metrics.image_count,
-        cached_last_reply_at: metrics.last_reply_at,
-        updated_at: DateTime.utc_now() |> DateTime.truncate(:second)
-      )
-      |> repo.update()
-      |> case do
-        {:ok, _thread} -> :ok
-        {:error, reason} -> {:error, reason}
-      end
+      refresh_thread_metrics(thread, repo)
     else
       _ -> :ok
+    end
+  end
+
+  @doc false
+  def refresh_thread_metrics(%Post{thread_id: nil} = thread, repo) do
+    metrics = thread_metrics(repo, thread.board_id, thread.id)
+
+    thread
+    |> Ecto.Changeset.change(
+      cached_reply_count: metrics.reply_count,
+      cached_image_count: metrics.image_count,
+      cached_last_reply_at: metrics.last_reply_at,
+      updated_at: DateTime.utc_now() |> DateTime.truncate(:second)
+    )
+    |> repo.update()
+    |> case do
+      {:ok, _thread} -> :ok
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -1496,7 +1217,8 @@ defmodule Eirinchan.Posts do
        when is_binary(post) and post != "",
        do: attrs
 
-  defp maybe_infer_legacy_post_button(%{"mode" => mode} = attrs) do
+  defp maybe_infer_legacy_post_button(%{"mode" => mode} = attrs)
+       when is_binary(mode) or is_atom(mode) do
     case String.downcase(String.trim(to_string(mode))) do
       "regist" ->
         if is_nil(blank_to_nil(Map.get(attrs, "thread"))) do
@@ -1542,20 +1264,6 @@ defmodule Eirinchan.Posts do
     end
   end
 
-  defp normalize_post_metadata(attrs, config, request, op?) do
-    attrs =
-      attrs
-      |> PostsMetadata.normalize(config, request, op?)
-      |> case do
-        {:ok, metadata_attrs} -> metadata_attrs
-      end
-      |> normalize_post_text(config)
-
-    with {:ok, attrs} <- PostsFlags.normalize(attrs, config, request) do
-      Eirinchan.Polls.attach(attrs)
-    end
-  end
-
   @spec compat_body(Post.t()) :: String.t()
   def compat_body(%Post{} = post) do
     modifiers =
@@ -1579,170 +1287,10 @@ defmodule Eirinchan.Posts do
   defp join_modifier_values(values) when is_list(values), do: Enum.join(values, ",")
   defp join_modifier_values(_values), do: nil
 
-  defp normalize_post_text(attrs, config) do
-    attrs
-    |> maybe_strip_combining_chars(config)
-    |> EmojiShortcodes.replace_body(config)
-    |> apply_wordfilters(config)
-    |> escape_markup_modifiers()
-  end
-
-  defp maybe_strip_combining_chars(attrs, %{strip_combining_chars: true}) do
-    Enum.reduce(["name", "email", "subject", "body"], attrs, fn field, acc ->
-      Map.update(acc, field, nil, fn
-        nil -> nil
-        value -> String.replace(value, ~r/\p{M}+/u, "")
-      end)
-    end)
-  end
-
-  defp maybe_strip_combining_chars(attrs, _config), do: attrs
-
-  defp apply_wordfilters(attrs, %{wordfilters: filters}) when is_list(filters) do
-    Enum.reduce(filters, attrs, fn filter, acc ->
-      case normalize_wordfilter(filter) do
-        nil ->
-          acc
-
-        {:literal, pattern, replacement} ->
-          Map.update(acc, "body", nil, fn
-            nil ->
-              nil
-
-            value ->
-              Regex.replace(Regex.compile!(Regex.escape(pattern), "iu"), value, replacement)
-          end)
-
-        {:regex, pattern, replacement} ->
-          Map.update(acc, "body", nil, fn
-            nil -> nil
-            value -> Regex.replace(pattern, value, replacement)
-          end)
-      end
-    end)
-  end
-
-  defp apply_wordfilters(attrs, _config), do: attrs
-
-  defp normalize_wordfilter({pattern, replacement})
-       when is_binary(pattern) and is_binary(replacement) do
-    {:literal, pattern, replacement}
-  end
-
-  defp normalize_wordfilter({pattern, replacement, regex?})
-       when is_binary(pattern) and is_binary(replacement) do
-    if truthy?(regex?) do
-      {:regex, Regex.compile!(pattern, "u"), replacement}
-    else
-      {:literal, pattern, replacement}
-    end
-  end
-
-  defp normalize_wordfilter([pattern, replacement])
-       when is_binary(pattern) and is_binary(replacement) do
-    {:literal, pattern, replacement}
-  end
-
-  defp normalize_wordfilter([pattern, replacement, regex?])
-       when is_binary(pattern) and is_binary(replacement) do
-    if truthy?(regex?) do
-      {:regex, Regex.compile!(pattern, "u"), replacement}
-    else
-      {:literal, pattern, replacement}
-    end
-  end
-
-  defp normalize_wordfilter(%{"pattern" => pattern, "replacement" => replacement} = entry)
-       when is_binary(pattern) and is_binary(replacement) do
-    if truthy?(Map.get(entry, "regex")) do
-      {:regex, Regex.compile!(pattern, "u"), replacement}
-    else
-      {:literal, pattern, replacement}
-    end
-  end
-
-  defp normalize_wordfilter(%{pattern: pattern, replacement: replacement} = entry)
-       when is_binary(pattern) and is_binary(replacement) do
-    if truthy?(Map.get(entry, :regex)) do
-      {:regex, Regex.compile!(pattern, "u"), replacement}
-    else
-      {:literal, pattern, replacement}
-    end
-  end
-
-  defp normalize_wordfilter(_filter), do: nil
-
-  defp truthy?(value) when value in [true, "true", "1", 1, "yes", "on"], do: true
-  defp truthy?(_value), do: false
-
-  defp escape_markup_modifiers(attrs) do
-    Enum.reduce(["body"], attrs, fn field, acc ->
-      Map.update(acc, field, nil, fn
-        nil ->
-          nil
-
-        value ->
-          value
-          |> String.replace("<tinyboard", "&lt;tinyboard")
-          |> String.replace("</tinyboard>", "&lt;/tinyboard&gt;")
-      end)
-    end)
-  end
-
   def replace_citations(board, post, repo) do
     from(cite in Cite, where: cite.post_id == ^post.id) |> repo.delete_all()
     from(reference in NntpReference, where: reference.post_id == ^post.id) |> repo.delete_all()
     PostsPersistence.store_citations(board, post, repo)
-  end
-
-  defp maybe_bump_thread(nil, _attrs, _config, _repo, _now), do: :ok
-
-  defp maybe_bump_thread(thread, attrs, config, repo, now) do
-    should_bump =
-      not PostsEmail.sage?(attrs["email"]) and not thread.sage and
-        bump_allowed?(thread, config, repo)
-
-    if config.anti_bump_flood and not thread.sage do
-      bump_at =
-        from(post in Post,
-          where:
-            post.id == ^thread.id or
-              (post.thread_id == ^thread.id and
-                 fragment(
-                   "COALESCE(lower(trim(?)), '') NOT IN ('sage', 'polite sage')",
-                   post.email
-                 )),
-          select: max(post.inserted_at)
-        )
-        |> repo.one()
-
-      repo.update_all(
-        from(post in Post, where: post.id == ^thread.id),
-        set: [bump_at: bump_at || thread.inserted_at || now]
-      )
-    else
-      if should_bump do
-        repo.update_all(
-          from(post in Post, where: post.id == ^thread.id),
-          set: [bump_at: now]
-        )
-      else
-        {0, nil}
-      end
-    end
-
-    :ok
-  end
-
-  defp bump_allowed?(thread, config, repo) do
-    if config.reply_limit in [0, nil] do
-      true
-    else
-      replies =
-        repo.aggregate(from(post in Post, where: post.thread_id == ^thread.id), :count, :id)
-
-      replies + 1 < config.reply_limit
-    end
   end
 
   defp maybe_recalculate_thread_bump_after_delete(%Post{thread_id: nil}, _config, _repo), do: :ok
@@ -1758,27 +1306,6 @@ defmodule Eirinchan.Posts do
     else
       :ok
     end
-  end
-
-  defp maybe_cycle_thread(_board, nil, _config, _repo), do: :ok
-
-  defp maybe_cycle_thread(_board, thread, config, repo) do
-    if thread.cycle and config.cycle_limit not in [0, nil] do
-      replies =
-        repo.all(
-          from post in Post,
-            where: post.thread_id == ^thread.id,
-            order_by: [desc: post.inserted_at, desc: post.id],
-            offset: ^config.cycle_limit,
-            select: post.id
-        )
-
-      if replies != [] do
-        repo.delete_all(from post in Post, where: post.id in ^replies)
-      end
-    end
-
-    :ok
   end
 
   defp build_thread_summaries([], _board, _config, _repo, _opts), do: []
@@ -1897,27 +1424,23 @@ defmodule Eirinchan.Posts do
   end
 
   defp thread_metrics(repo, board_id, thread_id) do
-    reply_stats =
+    # One scan for reply activity and primary images. Include the OP only
+    # in the image count, and count extra attachments separately to avoid fanout.
+    stats =
       repo.one(
         from post in Post,
-          where: post.board_id == ^board_id and post.thread_id == ^thread_id,
-          select: %{
-            reply_count: count(post.id),
-            last_reply_at: max(post.inserted_at)
-          }
-      ) || %{reply_count: 0, last_reply_at: nil}
-
-    primary_image_count =
-      repo.aggregate(
-        from(post in Post,
           where:
-            post.board_id == ^board_id and
-              (post.id == ^thread_id or post.thread_id == ^thread_id) and
-              not is_nil(post.file_path) and post.file_path != "deleted" and
-              like(post.file_type, "image/%")
-        ),
-        :count,
-        :id
+            post.board_id == ^board_id and (post.id == ^thread_id or post.thread_id == ^thread_id),
+          select: %{
+            reply_count: count(post.thread_id),
+            last_reply_at: filter(max(post.inserted_at), not is_nil(post.thread_id)),
+            primary_images:
+              filter(
+                count(post.id),
+                not is_nil(post.file_path) and post.file_path != "deleted" and
+                  like(post.file_type, "image/%")
+              )
+          }
       )
 
     extra_image_count =
@@ -1936,9 +1459,9 @@ defmodule Eirinchan.Posts do
       )
 
     %{
-      reply_count: reply_stats.reply_count || 0,
-      last_reply_at: reply_stats.last_reply_at,
-      image_count: (primary_image_count || 0) + (extra_image_count || 0)
+      reply_count: stats.reply_count,
+      last_reply_at: stats.last_reply_at,
+      image_count: stats.primary_images + extra_image_count
     }
   end
 
@@ -2044,7 +1567,7 @@ defmodule Eirinchan.Posts do
     attrs =
       attrs
       |> Map.take(["name", "email", "subject", "body"])
-      |> normalize_post_text(config)
+      |> Text.normalize(config)
 
     slug =
       if is_nil(post.thread_id) do
@@ -2246,89 +1769,5 @@ defmodule Eirinchan.Posts do
       true ->
         {:error, :invalid_password}
     end
-  end
-
-  defp timed(fun) when is_function(fun, 0) do
-    started_at = System.monotonic_time(:microsecond)
-    result = fun.()
-    {System.monotonic_time(:microsecond) - started_at, result}
-  end
-
-  defp maybe_log_slow_post(board, attrs, total_started_at, timings, result, config, failure_stage) do
-    total_us = System.monotonic_time(:microsecond) - total_started_at
-
-    validation_us =
-      timings.request_guards_us +
-        timings.metadata_us +
-        timings.antispam_us +
-        timings.validation_base_us +
-        timings.validation_queries_us
-
-    if total_us >= @slow_post_log_ms * 1000 do
-      LogSystem.log(
-        :info,
-        "post.performance",
-        "post.performance",
-        %{
-          board: board.uri,
-          outcome: slow_post_outcome(result),
-          failure_stage: failure_stage,
-          total_ms: round(total_us / 1000),
-          generation_strategy: config.generation_strategy,
-          upload_prepare_ms: round(timings.prepare_us / 1000),
-          validation_ms: round(max(validation_us, 0) / 1000),
-          request_guards_ms: round(max(timings.request_guards_us, 0) / 1000),
-          metadata_ms: round(max(timings.metadata_us, 0) / 1000),
-          antispam_ms: round(max(timings.antispam_us, 0) / 1000),
-          validation_base_ms: round(max(timings.validation_base_us, 0) / 1000),
-          validation_queries_ms: round(max(timings.validation_queries_us, 0) / 1000),
-          dnsbl_ms: round(max(timings.dnsbl_us, 0) / 1000),
-          thread_lookup_ms: round(max(timings.thread_lookup_us, 0) / 1000),
-          reply_limit_ms: round(max(timings.reply_limit_us, 0) / 1000),
-          image_limit_ms: round(max(timings.image_limit_us, 0) / 1000),
-          duplicate_upload_ms: round(max(timings.duplicate_upload_us, 0) / 1000),
-          persistence_ms:
-            if(is_integer(timings.persistence_us),
-              do: round(timings.persistence_us / 1000),
-              else: nil
-            ),
-          pruning_ms: round(max(timings.pruning_us, 0) / 1000),
-          build_dispatch_ms: round(max(timings.build_dispatch_us, 0) / 1000),
-          upload_count: attrs |> Map.get("__upload_entries__", []) |> length(),
-          video_upload: has_video_upload?(attrs)
-        },
-        config
-      )
-    end
-
-    :ok
-  end
-
-  defp slow_post_outcome({:ok, _post, _meta}), do: "ok"
-  defp slow_post_outcome({:error, reason}) when is_atom(reason), do: Atom.to_string(reason)
-  defp slow_post_outcome({:error, _changeset}), do: "changeset"
-  defp slow_post_outcome(_result), do: "unknown"
-
-  defp timed_continue({:error, _} = error, _fun), do: {0, error}
-  defp timed_continue(_context, fun) when is_function(fun, 0), do: timed(fun)
-
-  defp timed_continue({:ok, context}, fun) when is_function(fun, 1),
-    do: timed(fn -> fun.(context) end)
-
-  defp timed_continue(context, fun) when is_function(fun, 1), do: timed(fn -> fun.(context) end)
-
-  defp validation_failure_stage(stages) when is_list(stages) do
-    case Enum.find(stages, fn {_stage, result} -> match?({:error, _}, result) end) do
-      {stage, _result} -> stage
-      nil -> nil
-    end
-  end
-
-  defp has_video_upload?(attrs) do
-    attrs
-    |> Map.get("__upload_entries__", [])
-    |> Enum.any?(fn %{metadata: metadata} ->
-      Map.get(metadata, :ext) in [".webm", ".mp4"]
-    end)
   end
 end
