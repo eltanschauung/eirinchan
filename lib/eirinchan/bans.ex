@@ -228,7 +228,7 @@ defmodule Eirinchan.Bans do
     end
   end
 
-  @spec list_appeals(keyword()) :: [Appeal.t()]
+  @spec list_appeals(keyword()) :: [Appeal.t()] | non_neg_integer()
   def list_appeals(opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
     board_id = Keyword.get(opts, :board_id)
@@ -255,7 +255,12 @@ defmodule Eirinchan.Bans do
         query
       end
 
-    repo.all(query)
+    query = case opts[:board_ids] do
+      nil -> query
+      ids -> from [_,b] in query, where: b.board_id in ^ids
+    end
+
+    if opts[:count], do: repo.aggregate(query, :count), else: repo.all(query)
   end
 
   @spec get_appeal(String.t() | integer(), keyword()) :: Appeal.t() | nil
