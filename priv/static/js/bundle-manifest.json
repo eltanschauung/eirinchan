@@ -27,10 +27,10 @@
     {
       "label": "bundle:default",
       "output": "priv/static/js/bundle-public-default.js",
-      "output_bytes": 17994,
+      "output_bytes": 17914,
       "public_path": "/js/bundle-public-default.js",
-      "sha256": "94eddb6a379ac3df99ac1770664897e3fbdae8981aa51f129db5415d5bf8a1fc",
-      "source_bytes": 34874,
+      "sha256": "9051be621c3d9b06f87a7657839af7cbbcbac354b2f422ba6179de49e27adf5c",
+      "source_bytes": 34758,
       "sources": [
         "assets/js/inline-expanding.js",
         "assets/js/expand.js",
@@ -41,10 +41,10 @@
     {
       "label": "bundle:thread",
       "output": "priv/static/js/bundle-public-thread.js",
-      "output_bytes": 319195,
+      "output_bytes": 319115,
       "public_path": "/js/bundle-public-thread.js",
-      "sha256": "714d91c4d408b1c681b3b47a729768e42d00e696efe7f8b3ed96538a942b19ad",
-      "source_bytes": 361537,
+      "sha256": "1436b63fa175926587c03c4e025f8426d314e5344342c073e2c9cf268d04487c",
+      "source_bytes": 361421,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/thread-stats.js",
@@ -69,10 +69,10 @@
     {
       "label": "bundle:index",
       "output": "priv/static/js/bundle-public-index.js",
-      "output_bytes": 321914,
+      "output_bytes": 321834,
       "public_path": "/js/bundle-public-index.js",
-      "sha256": "823f50a9bc6109bc2a4a63e77103da24086bbb601d7fd901ada5f43c9f01d664",
-      "source_bytes": 367718,
+      "sha256": "36272e9dd9ee309c446fc04db2a439d714f9ce0f7795df25171eac69ee54aeca",
+      "source_bytes": 367602,
       "sources": [
         "assets/js/inline-expanding.js",
         "priv/static/js/strftime.min.js",
@@ -127,10 +127,10 @@
     {
       "label": "bundle:search",
       "output": "priv/static/js/bundle-public-search.js",
-      "output_bytes": 24627,
+      "output_bytes": 24547,
       "public_path": "/js/bundle-public-search.js",
-      "sha256": "df9bb009ad82101e141f98737fa0615d61cb459704ce8bfabe4da55d6457735c",
-      "source_bytes": 47860,
+      "sha256": "d27320a90a92da2c09525e18d466160f465517748f13b15cf6f3511cdff44fd7",
+      "source_bytes": 47744,
       "sources": [
         "assets/js/search.js",
         "assets/js/inline-expanding.js",
@@ -245,10 +245,10 @@
     {
       "label": "maintained:js/inline-expanding.js",
       "output": "priv/static/js/inline-expanding.js",
-      "output_bytes": 4001,
+      "output_bytes": 3921,
       "public_path": "/js/inline-expanding.js",
-      "sha256": "a775e412bfefd7e33b5b51926fac7a5b61ed000a292eab357558273ab17097f2",
-      "source_bytes": 8878,
+      "sha256": "4cfabd315758a54b0905928053064213ab327643eb008b60f1def4806c1d5cd3",
+      "source_bytes": 8762,
       "sources": [
         "assets/js/inline-expanding.js"
       ]

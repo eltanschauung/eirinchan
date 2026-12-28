@@ -59,7 +59,7 @@
   }
 
   function showImage(thumbnail, image) {
-    var start = thumbnail.getBoundingClientRect();
+    var startWidth = thumbnail.getBoundingClientRect().width;
     thumbnail.style.display = "none";
     image.style.display = "";
 
@@ -69,13 +69,10 @@
 
     // Keep the final layout throughout. Animating width makes shrink-to-fit
     // replies apply the image's percentage max-width twice until the last frame.
-    var end = image.getBoundingClientRect();
-    if (start.width > 0 && end.width > start.width) {
-      var scale = start.width / end.width;
-      var x = start.left - end.left;
-      var y = start.top - end.top;
+    var endWidth = image.getBoundingClientRect().width;
+    if (startWidth > 0 && endWidth > startWidth) {
       var animation = image.animate([
-        {transformOrigin: "top left", transform: "translate(" + x + "px, " + y + "px) scale(" + scale + ")"},
+        {transformOrigin: "top left", transform: "scale(" + startWidth / endWidth + ")"},
         {transformOrigin: "top left", transform: "none"}
       ], {
         duration: 100,
