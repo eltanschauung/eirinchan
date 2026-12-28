@@ -8,7 +8,7 @@ export BUILDKIT_PROGRESS=plain
 work=$(mktemp -d)
 project="$work/site"
 mkdir "$project"
-if [[ "$1" == upgrade ]]; then
+if [[ "$1" == upgrade || "$1" == stable ]]; then
   git -C previous archive HEAD | tar -xf - -C "$project"
   # 2.4.5 used mix run, which reads production secrets during docker build.
   # Change only this build invocation. Keep its app, migrations and installer intact.
@@ -58,15 +58,22 @@ app 'echo example >tmp/build/upload.fixture; if ! test -s var/settings.json; the
 app 'sha256sum var/settings.json' >"$work/settings.hash"
 sha256sum .eirinchan/secrets/* >"$work/secrets.hash"
 
-if [[ "$1" == upgrade ]]; then
+if [[ "$1" == upgrade || "$1" == stable ]]; then
   before=$(sql 'select count(*) from schema_migrations')
   mv "$project" "$work/old"
   mkdir "$project"
   git -C "$GITHUB_WORKSPACE" archive HEAD | tar -xf - -C "$project"
   mv "$work/old/.eirinchan" "$project/"
   cd "$project"
+  if [[ "$1" == stable ]]; then
+    [[ "$STABLE_TAG" == "v$(cat "$work/old/VERSION")" ]]
+    ./eirinchan update "$STABLE_TAG"
+    grep -Eq '^EIRINCHAN_IMAGE=ghcr.io/eltanschauung/eirinchan@sha256:[0-9a-f]{64}$' .eirinchan/install.env
+    verify
+  fi
   ./eirinchan update --build
-  [[ "$(sql 'select count(*) from schema_migrations')" -gt "$before" ]]
+  after=$(sql 'select count(*) from schema_migrations')
+  [[ "$after" -gt "$before" || ( "$1" == stable && "$after" -eq "$before" ) ]]
   verify
   # Make the next candidate fail after the dump has been loaded into new volumes.
   cp .eirinchan/install.env "$work/working.env"

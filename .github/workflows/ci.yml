@@ -105,16 +105,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade]
+        scenario: [fresh, upgrade, stable]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Resolve the latest stable distribution
+        if: matrix.scenario == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "STABLE_TAG=$tag" >> "$GITHUB_ENV"
       - name: Check out the previous distribution
-        if: matrix.scenario == 'upgrade'
+        if: matrix.scenario != 'fresh'
         uses: actions/checkout@v7
         with:
-          ref: v2.4.5
+          ref: ${{ matrix.scenario == 'upgrade' && 'v2.4.5' || env.STABLE_TAG }}
           path: previous
           persist-credentials: false
       - name: Exercise the Docker installer
