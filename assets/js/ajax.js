@@ -534,6 +534,8 @@ $(window).ready(function () {
 
       $submitInputs.val(_("Posted..."));
 
+      // A refresh may already have inserted and announced this reply.
+      var alreadyPresent = !!document.getElementById("reply_" + response.id);
       var $reply = appendReply(response);
 
       if (!$reply.length) {
@@ -547,27 +549,19 @@ $(window).ready(function () {
 
       var replyElement = document.getElementById(String(response.id)) || $reply[0];
 
-      try {
-        if (typeof window.syncBacklinksFromPost === "function") {
-          window.syncBacklinksFromPost($reply[0]);
-        }
-      } catch (error) {
-        console.error(error);
-      }
-
       finishReply(response, payload, files);
-
-      try {
-        if (
-          window.EirinchanFrontend &&
-          typeof window.EirinchanFrontend.dispatchNewPost === "function"
-        ) {
-          window.EirinchanFrontend.dispatchNewPost($reply[0]);
-        } else {
-          $(document).trigger("new_post", $reply[0]);
+      if (!alreadyPresent) {
+        try {
+          if (window.EirinchanLiveContent) {
+            window.EirinchanLiveContent.refreshReply($reply[0], true);
+          } else {
+            if (typeof window.syncBacklinksFromPost === "function") window.syncBacklinksFromPost($reply[0]);
+            if (window.EirinchanFrontend?.dispatchNewPost) window.EirinchanFrontend.dispatchNewPost($reply[0]);
+            else $(document).trigger("new_post", [$reply[0]]);
+          }
+        } catch (error) {
+          console.error(error);
         }
-      } catch (error) {
-        console.error(error);
       }
 
       window.requestAnimationFrame(function () {

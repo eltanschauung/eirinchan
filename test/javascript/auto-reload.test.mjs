@@ -297,3 +297,16 @@ test("thread refreshes defer until an unsuccessful post attempt clears", async (
   assert.equal(requests.length, 2);
   dom.window.close();
 });
+
+test("local insertion and refresh announce the same reply once", t => {
+  const dom = new JSDOM("<div id='reply_5'></div>", {runScripts: "outside-only"});
+  t.after(() => dom.window.close());
+  const w = dom.window;
+  w.eval(liveContentSource);
+  const replies = [];
+  w.EirinchanFrontend = {dispatchNewPost: node => replies.push(node.id)};
+  const post = w.document.getElementById("reply_5");
+  w.EirinchanLiveContent.refreshReply(post, true);
+  w.EirinchanLiveContent.announce(post);
+  assert.deepEqual(replies, ["reply_5"]);
+});

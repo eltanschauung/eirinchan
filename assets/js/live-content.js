@@ -69,7 +69,26 @@
     }
   }
 
+  var announced = new WeakSet();
+
+  function announce(post) {
+    if (!post || announced.has(post)) return;
+    announced.add(post);
+    if (typeof window.EirinchanFrontend?.dispatchNewPost === "function") {
+      window.EirinchanFrontend.dispatchNewPost(post);
+    } else {
+      window.jQuery(document).trigger("new_post", [post]);
+    }
+  }
+
+  function refreshReply(post, isNew) {
+    if (typeof window.syncBacklinksFromPost === "function") window.syncBacklinksFromPost(post);
+    if (isNew) announce(post);
+  }
+
   window.EirinchanLiveContent = {
+    announce: announce,
+    refreshReply: refreshReply,
     hasActiveMedia: hasActiveMedia,
     replies: replies,
     sameReplyVersion: sameReplyVersion,

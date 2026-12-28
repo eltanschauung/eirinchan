@@ -498,21 +498,6 @@ window.auto_reload_enabled = true;
       }
     }
 
-    function dispatchNewPost(post) {
-      if (!post) {
-        return;
-      }
-
-      if (
-        window.EirinchanFrontend &&
-        typeof window.EirinchanFrontend.dispatchNewPost === "function"
-      ) {
-        window.EirinchanFrontend.dispatchNewPost(post);
-      } else {
-        $(document).trigger("new_post", post);
-      }
-    }
-
     function initFragment(root, options) {
       if (
         root &&
@@ -670,7 +655,7 @@ window.auto_reload_enabled = true;
       }
       initFragment(replacement, { reason: "auto-reload-board" });
       newPostIds.forEach(function (id) {
-        dispatchNewPost(document.getElementById(id));
+        liveContent.announce(document.getElementById(id));
       });
 
       return { ok: true, newItems: newPostIds.length };
@@ -705,13 +690,7 @@ window.auto_reload_enabled = true;
     function initializeChangedReply(reply, isNew) {
       initFragment(reply, { reason: isNew ? "auto-reload-thread-new" : "auto-reload-thread-change" });
 
-      if (typeof window.syncBacklinksFromPost === "function") {
-        window.syncBacklinksFromPost(reply);
-      }
-
-      if (isNew) {
-        dispatchNewPost(reply);
-      }
+      liveContent.refreshReply(reply, isNew);
     }
 
     function applyThreadFragment(fragmentDocument) {

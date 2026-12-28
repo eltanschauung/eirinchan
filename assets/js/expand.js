@@ -248,14 +248,8 @@
       state.needsRefresh = false;
       control(thread, state);
       initFragment(thread);
-      (changed || []).forEach(function (post) {
-        if (typeof window.syncBacklinksFromPost === "function") window.syncBacklinksFromPost(post);
-      });
-      (added || []).forEach(function (post) {
-        if (window.EirinchanFrontend && typeof window.EirinchanFrontend.dispatchNewPost === "function") {
-          window.EirinchanFrontend.dispatchNewPost(post);
-        } else $(document).trigger("new_post", [post]);
-      });
+      (changed || []).forEach(function (post) { liveContent.refreshReply(post, false); });
+      (added || []).forEach(liveContent.announce);
     }).fail(function (_xhr, status) {
       if (status !== "abort") fail(state, request);
     }).always(function () {
