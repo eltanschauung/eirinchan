@@ -42,10 +42,11 @@ defmodule Eirinchan.Posts.MediaCleanup do
     extra =
       repo.all(from(f in PostFile, where: f.post_id in ^ids, select: {f.file_path, f.thumb_path}))
 
-    paths =
-      Enum.flat_map(primary ++ extra, &Tuple.to_list/1)
-      |> Enum.filter(&valid_path?/1)
-      |> Enum.uniq()
+    schedule_paths(Enum.flat_map(primary ++ extra, &Tuple.to_list/1), repo)
+  end
+
+  def schedule_paths(paths, repo) do
+    paths = paths |> Enum.filter(&valid_path?/1) |> Enum.uniq()
 
     if paths == [] do
       []

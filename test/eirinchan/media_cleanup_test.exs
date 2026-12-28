@@ -2,6 +2,20 @@ defmodule Eirinchan.MediaCleanupTest do
   use Eirinchan.DataCase, async: false
   alias Eirinchan.{Posts, Runtime.Config, Uploads}
 
+  test "attachment deletion retains a shared original until the final reference is removed" do
+    board = board_fixture()
+    thread = thread_fixture(board)
+    one = reply_fixture(board, thread, %{file: upload_fixture("shared.png")})
+    two = reply_fixture(board, thread, %{body: "second reply"})
+    Repo.update!(Ecto.Changeset.change(two, file_path: one.file_path))
+    path = Uploads.filesystem_path(one.file_path)
+
+    assert {:ok, _} = Posts.delete_post_file(board, one.public_id, 0)
+    assert File.exists?(path)
+    assert {:ok, _} = Posts.delete_post_files(board, two.public_id)
+    refute File.exists?(path)
+  end
+
   test "cycling removes original and thumbnail after commit" do
     b = board_fixture(%{config_overrides: %{cycle_limit: 1, generation_strategy: "defer"}})
     c = Config.compose(nil, %{}, b.config_overrides, request_host: "example.test")
