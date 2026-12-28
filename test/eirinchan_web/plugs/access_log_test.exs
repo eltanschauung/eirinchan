@@ -79,6 +79,16 @@ defmodule EirinchanWeb.Plugs.AccessLogTest do
     refute line =~ "forged"
   end
 
+  test "retention preserves queued writes across multiple batches", %{path: path} do
+    old = "old [06/Jul/2026:23:59:59 +0000]\n"
+    :ok = AccessLog.write(String.duplicate(old, 2048))
+    request = :gen_server.send_request(AccessLog, {:purge_older_than, ~U[2026-07-07 00:00:00Z]})
+    for id <- 1..40, do: assert(:ok == AccessLog.enqueue("keep #{id}\n"))
+    assert {:reply, {:ok, 2048}} = :gen_server.wait_response(request, 5000)
+    assert %{writes: 41, dropped: 0} = AccessLog.stats()
+    assert File.read!(path) == Enum.map_join(1..40, &"keep #{&1}\n")
+  end
+
   test "weekly purge removes only records older than the cutoff", %{path: path} do
     old = ~s|old - - [06/Jul/2026:23:59:59 +0000] "GET /old HTTP/1.1" 200 1 "-" "-"\n|
     fresh = ~s|new - - [07/Jul/2026:00:00:00 +0000] "GET /new HTTP/1.1" 200 1 "-" "-"\n|
