@@ -7,6 +7,12 @@ defmodule Eirinchan.Captcha do
     "hcaptcha" => "h-captcha-response"
   }
 
+  def applies?(%{dynamic: ip, provider: provider}, request)
+      when is_binary(ip) and provider != "native",
+      do: remote_ip_string(request[:remote_ip] || request["remote_ip"]) == ip
+
+  def applies?(_, _), do: true
+
   def verify(config, params, request) do
     captcha = Map.get(config, :captcha, %{})
     provider = Map.get(captcha, :provider, "native")
@@ -14,14 +20,46 @@ defmodule Eirinchan.Captcha do
     response = params[field] |> to_string() |> String.trim()
 
     case provider do
-      "native" -> verify_native(captcha, response)
-      "recaptcha" -> verify_remote(captcha, response, request)
-      "hcaptcha" -> verify_remote(captcha, response, request)
-      _ -> verify_native(captcha, response)
+      "native" ->
+        if get_in(captcha, [:native, :provider_check]) do
+          native_provider(captcha, params["captcha_text"] || response, params["captcha_cookie"])
+        else
+          verify_native(captcha, response)
+        end
+
+      "recaptcha" ->
+        verify_remote(captcha, response, request)
+
+      "hcaptcha" ->
+        verify_remote(captcha, response, request)
+
+      _ ->
+        verify_native(captcha, response)
     end
   end
 
   def field(provider), do: Map.get(@providers, provider, "captcha")
+
+  defp native_provider(captcha, text, cookie)
+       when is_binary(cookie) and cookie != "" and text != "" do
+    native = captcha.native
+    endpoint = URI.merge(EirinchanWeb.Endpoint.url(), native.provider_check)
+    query = URI.encode_query(%{mode: "check", text: text, cookie: cookie, extra: native.extra})
+    url = URI.append_query(endpoint, query) |> URI.to_string() |> to_charlist()
+
+    opts = [
+      autoredirect: false,
+      timeout: captcha.http_timeout_ms,
+      connect_timeout: captcha.http_timeout_ms
+    ]
+
+    case :httpc.request(:get, {url, []}, opts, body_format: :binary) do
+      {:ok, {{_, 200, _}, _, "1"}} -> :ok
+      _ -> {:error, :invalid_captcha}
+    end
+  end
+
+  defp native_provider(_, _, _), do: {:error, :invalid_captcha}
 
   defp verify_native(captcha, response) do
     expected = Map.get(captcha, :expected_response)
@@ -61,7 +99,7 @@ defmodule Eirinchan.Captcha do
            :post,
            {to_charlist(captcha[:verify_url]), headers, ~c"application/x-www-form-urlencoded",
             body},
-           [timeout: timeout, connect_timeout: timeout],
+           [timeout: timeout, connect_timeout: timeout, autoredirect: false],
            body_format: :binary
          ) do
       {:ok, {{_, 200, _}, _headers, response_body}} ->

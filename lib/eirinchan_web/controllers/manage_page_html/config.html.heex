@@ -5,6 +5,8 @@
   <p :if={@error}><%= @error %></p>
 </section>
 
+<.spam_policy :if={assigns[:spam_policy]} policy={assigns[:spam_policy]} />
+
 <section>
   <form action={~p"/manage/config/browser"} method="post">
     <input type="hidden" name="_csrf_token" value={get_csrf_token()} />

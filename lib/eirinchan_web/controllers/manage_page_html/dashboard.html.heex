@@ -44,6 +44,7 @@
     </li>
     <li :if={@can_manage_board?}>
       <a href={~p"/manage/config/browser"}>Instance configuration</a>
+      <span :if={@moderator.role == "admin"}>[<a href="/manage/config/browser#antispam">Anti-spam</a>]</span>
     </li>
     <li :if={@can_manage_boardlist?}>
       <a href={~p"/manage/boardlist/browser"}>Boardlist Configuration</a>

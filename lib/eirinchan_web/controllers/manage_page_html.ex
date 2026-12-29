@@ -9,6 +9,28 @@ defmodule EirinchanWeb.ManagePageHTML do
 
   embed_templates "manage_page_html/*"
 
+  attr :policy, :map, required: true
+  def spam_policy(assigns) do
+    ~H"""
+    <section id="antispam">
+      <h2>Anti-spam</h2>
+      <p>Effective posting rules in execution order. The first rejection stops evaluation.
+        Edit the JSON below and save to recalculate these values. See config_variables.txt for syntax and examples.</p>
+      <details open>
+        <summary>Posting filters</summary>
+        <pre style="max-height: 30em; overflow: auto">{@policy.rules}</pre>
+      </details>
+      <details>
+        <summary>Limits and other checks</summary>
+        <pre style="max-height: 30em; overflow: auto">{@policy.settings}</pre>
+      </details>
+      <p>Omit <code>filters</code> for generated flood and thread rules.
+        Omit <code>guard_filters</code> for the additional site checks.
+        An explicit list replaces that group. Password matches are hidden here.</p>
+    </section>
+    """
+  end
+
   attr :form, :map, required: true
 
   def ban_user_agent_field(assigns) do

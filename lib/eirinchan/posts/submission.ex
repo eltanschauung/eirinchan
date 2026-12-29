@@ -100,6 +100,7 @@ defmodule Eirinchan.Posts.Submission do
                  &1.config,
                  &1.repo
                ),
+             image_filters: &Antispam.check_images/1,
              persistence: &persist/1
            ) do
       # Neither pruning nor build dispatch holds the posting transaction open.
@@ -202,13 +203,24 @@ defmodule Eirinchan.Posts.Submission do
 
   defp antispam(s) do
     with :ok <- Polls.check_creation(s.attrs, s.request, s.config, s.repo),
-         do: Antispam.check_post(s.board, s.attrs, s.request, s.config, repo: s.repo)
+         request = Antispam.Filter.prepare(s.attrs, s.request, s.config),
+         :ok <-
+           Antispam.check_post(s.board, s.attrs, request, s.config,
+             repo: s.repo,
+             prepared: true,
+             preview: true
+           ),
+         do: {:ok, %{s | request: request}}
   end
 
   defp reserve_attempt(%{upload?: false}), do: :ok
 
   defp reserve_attempt(s),
-    do: Antispam.reserve_upload_attempt(s.board, s.attrs, s.request, s.config, repo: s.repo)
+    do:
+      Antispam.reserve_upload_attempt(s.board, s.attrs, s.request, s.config,
+        repo: s.repo,
+        prepared: true
+      )
 
   defp prepare(s) do
     with {:ok, attrs} <- s.preparer.prepare_uploads(s.attrs, s.config, op?: is_nil(s.thread)),

@@ -472,7 +472,10 @@ defmodule EirinchanWeb.ManagePageController do
 
   def config(conn, _params) do
     with {:ok, moderator} <- ensure_admin(conn) do
-      render(conn, :config,
+      conn
+      |> put_resp_header("cache-control", "private, no-store")
+      |> render(:config,
+        spam_policy: Eirinchan.Antispam.Policy.describe(Settings.effective_instance_config()),
         moderator: moderator,
         config_json:
           Settings.raw_instance_config_json() ||
@@ -753,6 +756,14 @@ defmodule EirinchanWeb.ManagePageController do
       {:error, :stale} ->
         render_config_error(conn, "Settings changed. Reload before editing again.", :conflict, config_json)
 
+      {:error, :invalid_filter} ->
+        render_config_error(
+          conn,
+          "Invalid spam rule. Check conditions, regexes, flood limits and actions.",
+          :unprocessable_entity,
+          config_json
+        )
+
       {:error, :invalid_json} ->
         render_config_error(
           conn,
@@ -766,7 +777,15 @@ defmodule EirinchanWeb.ManagePageController do
   def board_config(conn, %{"uri" => uri}) do
     with {:ok, moderator} <- ensure_permission(conn, :manageboards),
          board when not is_nil(board) <- Boards.get_board_by_uri(uri) do
-      render(conn, :board_config,
+      policy =
+        if moderator.role == "admin" do
+          Eirinchan.Antispam.Policy.describe(effective_board_config(board, conn.host))
+        end
+
+      conn
+      |> put_resp_header("cache-control", "private, no-store")
+      |> render(:board_config,
+        spam_policy: policy,
         moderator: moderator,
         board: board,
         config_json: Settings.encode_for_edit(board.config_overrides || %{}),

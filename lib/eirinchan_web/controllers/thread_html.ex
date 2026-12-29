@@ -5,7 +5,7 @@ defmodule EirinchanWeb.ThreadHTML do
   alias EirinchanWeb.PostView
 
   def captcha_enabled?(config, browser_challenge? \\ false),
-    do: browser_challenge? or Posts.captcha_required?(config, false)
+    do: browser_challenge? or (not is_binary(config.captcha[:dynamic]) and Posts.captcha_required?(config, false))
 
   def quote_links(%{summary: summary, board: board, config: config}) do
     posts = [summary.thread | summary.replies]
