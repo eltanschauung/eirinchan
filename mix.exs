@@ -47,7 +47,7 @@ defmodule Eirinchan.MixProject do
       {:locus, "~> 2.3.17"},
       {:dns_cluster, "~> 0.3.1"},
       {:bandit, "~> 1.16.0"},
-      {:argon2_elixir, "~> 4.1"}
+      {:argon2_elixir, "~> 5.0"}
     ]
   end
 
