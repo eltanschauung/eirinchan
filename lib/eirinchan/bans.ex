@@ -374,6 +374,10 @@ defmodule Eirinchan.Bans do
   @spec active_ban_for_request(BoardRecord.t(), tuple() | String.t() | nil, keyword()) ::
           Ban.t() | nil
   def active_ban_for_request(%BoardRecord{} = board, remote_ip, opts \\ []) do
+    board |> active_bans_for_request(remote_ip, opts) |> List.first()
+  end
+
+  def active_bans_for_request(%BoardRecord{} = board, remote_ip, opts) do
     repo = Keyword.get(opts, :repo, Repo)
     remote_ip = normalize_ip(remote_ip)
 
@@ -382,7 +386,7 @@ defmodule Eirinchan.Bans do
         where: (is_nil(ban.board_id) or ban.board_id == ^board.id),
         order_by: [desc: ban.inserted_at]
     )
-    |> Enum.find(&(active?(&1) and ban_matches?(&1, remote_ip, opts)))
+    |> Enum.filter(&(active?(&1) and ban_matches?(&1, remote_ip, opts)))
   end
 
   # A site-wide login must remain available if any board still permits access.

@@ -210,12 +210,19 @@ defmodule Eirinchan.Posts.RequestGuards do
     if moderator_board_access?(request, board) do
       :ok
     else
-      ips = [request[:remote_ip] || request["remote_ip"] | proxy_ips(config, request)]
+      ip = request[:remote_ip] || request["remote_ip"]
       opts = Eirinchan.BanCookie.match_options(request)
 
-      if Enum.any?(ips, &Bans.active_ban_for_request(board, &1, opts)),
-        do: {:error, :banned},
-        else: :ok
+      case Bans.active_bans_for_request(board, ip, opts) do
+        [] ->
+          if Enum.any?(proxy_ips(config, request), &Bans.active_ban_for_request(board, &1, opts)),
+            do: {:error, :banned},
+            else: :ok
+
+        bans ->
+          Bans.Evasion.record(ip, opts, bans)
+          {:error, :banned}
+      end
     end
   end
 
