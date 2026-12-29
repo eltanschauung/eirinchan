@@ -116,13 +116,13 @@ defmodule Eirinchan.LogRedactor do
   defp redact_cookie_values(text) do
     text =
       Regex.replace(
-        ~r/(?i)((?:_eirinchan_key|cf_clearance|password|session)[^=;\s"']*=)[^;\s,"'}]+/u,
+        ~r/(?i)((?:(?:__Host-)?_eirinchan_key|cf_clearance|password|session)[^=;\s"']*=)[^;\s,"'}]+/u,
         text,
         "\\1#{@redacted}"
       )
 
     Regex.replace(
-      ~r/(?i)(["'](?:_eirinchan_key|cf_clearance|password|session)[^"']*["']\s*=>\s*["'])[^"']*/u,
+      ~r/(?i)(["'](?:(?:__Host-)?_eirinchan_key|cf_clearance|password|session)[^"']*["']\s*=>\s*["'])[^"']*/u,
       text,
       "\\1#{@redacted}"
     )

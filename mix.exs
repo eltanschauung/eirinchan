@@ -32,14 +32,14 @@ defmodule Eirinchan.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:phoenix, "~> 1.8.16"},
-      {:plug, "~> 1.20.3"},
+      {:phoenix, "~> 1.8.19"},
+      {:plug, "~> 1.21.0"},
       {:phoenix_ecto, "~> 4.7.0"},
       {:ecto_sql, "~> 3.14"},
-      {:postgrex, "~> 0.22.4"},
+      {:postgrex, "~> 0.23.1"},
       {:phoenix_html, "~> 4.0"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
-      {:phoenix_live_view, "~> 1.2.13"},
+      {:phoenix_live_view, "~> 1.2.18"},
       {:floki, "~> 0.38.4"},
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.0"},

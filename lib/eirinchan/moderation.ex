@@ -51,7 +51,7 @@ defmodule Eirinchan.Moderation do
 
     user
     |> ModUser.update_changeset(attrs, config)
-    |> repo.update()
+    |> repo.update(stale_error_field: :username)
   end
 
   @spec delete_user(ModUser.t(), keyword()) :: {:ok, ModUser.t()} | {:error, Ecto.Changeset.t()}
@@ -147,36 +147,22 @@ defmodule Eirinchan.Moderation do
 
       %ModUser{} = user ->
         if ModUser.verify_password(user, password) do
-          user = maybe_rehash_password(user, password, repo)
-          {:ok, touch_login(user, repo)}
+          case repo.update(ModUser.login_changeset(user, password), stale_error_field: :username) do
+            {:ok, updated} -> {:ok, updated}
+            {:error, _} -> {:error, :invalid_credentials}
+          end
         else
           {:error, :invalid_credentials}
         end
     end
   end
 
-  defp maybe_rehash_password(%ModUser{} = user, password, repo) do
-    if ModUser.password_needs_rehash?(user) do
-      {:ok, upgraded} =
-        user
-        |> ModUser.upgrade_password_changeset(password)
-        |> repo.update()
+  # Logout is conditional so a delayed request cannot revoke a newer login.
+  def revoke_session(%ModUser{id: id, session_version: version}) do
+    from(user in ModUser, where: user.id == ^id and user.session_version == ^version)
+    |> Repo.update_all(inc: [session_version: 1])
 
-      upgraded
-    else
-      user
-    end
-  end
-
-  defp touch_login(user, repo) do
-    {:ok, updated} =
-      user
-      |> ModUser.login_changeset(%{
-        last_login_at: DateTime.utc_now() |> DateTime.truncate(:microsecond)
-      })
-      |> repo.update()
-
-    updated
+    :ok
   end
 
   @spec add_ip_note(String.t(), map(), keyword()) ::

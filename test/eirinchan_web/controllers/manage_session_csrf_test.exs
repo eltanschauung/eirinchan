@@ -42,9 +42,10 @@ defmodule EirinchanWeb.ManageSessionCsrfTest do
   test "matching token and session allow JSON login and logout", %{conn: conn} do
     moderator = moderator_fixture(%{password: "test-only password"})
 
+    anonymous = with_csrf(conn)
+
     logged_in =
-      conn
-      |> with_csrf()
+      anonymous
       |> post("/manage/login", %{
         "username" => moderator.username,
         "password" => "test-only password"
@@ -52,6 +53,16 @@ defmodule EirinchanWeb.ManageSessionCsrfTest do
 
     assert json_response(logged_in, 200)["data"]["id"] == moderator.id
     assert get_session(logged_in, :moderator_user_id) == moderator.id
+
+    [old_token] = get_req_header(anonymous, "x-csrf-token")
+
+    assert_raise Plug.CSRFProtection.InvalidCSRFTokenError, fn ->
+      logged_in
+      |> recycle()
+      |> put_req_header("x-csrf-token", old_token)
+      |> put_private(:plug_skip_csrf_protection, false)
+      |> delete("/manage/logout")
+    end
 
     assert_raise Plug.CSRFProtection.InvalidCSRFTokenError, fn ->
       logged_in

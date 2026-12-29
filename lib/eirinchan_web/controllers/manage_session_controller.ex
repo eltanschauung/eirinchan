@@ -6,7 +6,8 @@ defmodule EirinchanWeb.ManageSessionController do
   alias Eirinchan.Moderation
   alias EirinchanWeb.{ManageSecurity, ModerationAudit, RequestMeta}
 
-  def create(conn, %{"username" => username, "password" => password}) do
+  def create(conn, _params) do
+    {username, password} = ManageSecurity.credentials(conn)
     config = current_config()
     remote_ip = RequestMeta.effective_remote_ip(conn)
 
@@ -19,7 +20,7 @@ defmodule EirinchanWeb.ManageSessionController do
               ModerationAudit.log(conn, "Logged in", moderator: user)
 
               conn
-              |> establish_moderator_session(user, remote_ip)
+              |> ManageSecurity.establish_session(user, remote_ip)
               |> json(%{data: session_data(user)})
 
             {:error, :invalid_credentials} ->
@@ -58,8 +59,7 @@ defmodule EirinchanWeb.ManageSessionController do
     ModerationAudit.log(conn, "Logged out")
 
     conn
-    |> clear_session()
-    |> configure_session(drop: true)
+    |> ManageSecurity.end_session()
     |> json(%{status: "ok"})
   end
 
@@ -69,23 +69,6 @@ defmodule EirinchanWeb.ManageSessionController do
       username: user.username,
       role: user.role
     }
-  end
-
-  defp establish_moderator_session(conn, user, remote_ip) do
-    secure_token = ManageSecurity.generate_token()
-    session_fingerprint = ManageSecurity.session_fingerprint(user)
-    login_ip = ManageSecurity.ip_fingerprint(remote_ip)
-    issued_at = ManageSecurity.current_session_issued_at()
-
-    conn
-    |> configure_session(renew: true)
-    |> clear_session()
-    |> put_session(:moderator_user_id, user.id)
-    |> put_session(:secure_manage_token, secure_token)
-    |> put_session(:moderator_session_fingerprint, session_fingerprint)
-    |> put_session(:moderator_login_ip, login_ip)
-    |> put_session(:moderator_session_issued_at, issued_at)
-    |> put_session(:moderator_session_last_seen_at, issued_at)
   end
 
   defp handle_failed_login(conn, username, remote_ip, config) do

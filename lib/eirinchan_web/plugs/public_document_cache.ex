@@ -12,6 +12,16 @@ defmodule EirinchanWeb.Plugs.PublicDocumentCache do
   end
 
   defp apply_document_cache(conn) do
+    if conn.assigns[:current_moderator] && cacheable_content_type?(conn) do
+      conn
+      |> delete_resp_header("etag")
+      |> put_resp_header("cache-control", "no-store")
+    else
+      maybe_cache_document(conn)
+    end
+  end
+
+  defp maybe_cache_document(conn) do
     if cacheable_document?(conn) do
       body = IO.iodata_to_binary(conn.resp_body || "")
       etag = ~s("#{document_etag_value(conn, body)}")

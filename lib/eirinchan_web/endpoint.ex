@@ -1,16 +1,17 @@
 defmodule EirinchanWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :eirinchan
 
-  # The session will be stored in the cookie and signed,
-  # this means its contents can be read but not tampered with.
-  # Set :encryption_salt if you would also like to encrypt it.
+  # Keep production session cookies host-only even when sibling origins
+  # under the same parent domain serve independently administered content.
+  @production Application.compile_env(:eirinchan, :environment) == :prod
   @session_options [
     store: :cookie,
-    key: "_eirinchan_key",
+    key: if(@production, do: "__Host-_eirinchan_key", else: "_eirinchan_key"),
+    path: "/",
     signing_salt: "3xPU2tNX",
     encryption_salt: "YKr0Mq0s",
     http_only: true,
-    secure: Application.compile_env(:eirinchan, :environment) == :prod,
+    secure: @production,
     same_site: "Lax"
   ]
 
@@ -53,9 +54,16 @@ defmodule EirinchanWeb.Endpoint do
     json_decoder: Phoenix.json_library()
 
   plug Plug.MethodOverride
+  plug :reject_legacy_head
   plug Plug.Head
   plug Plug.Session, @session_options
   plug EirinchanWeb.Plugs.PublicDocumentCache
   plug EirinchanWeb.Plugs.IpAccessAuthRewrite
   plug EirinchanWeb.Router
+
+  # Plug.Head would dispatch HEAD as GET, including signed moderation links.
+  defp reject_legacy_head(%{method: "HEAD", path_info: ["mod.php"]} = conn, _opts),
+    do: conn |> Plug.Conn.send_resp(405, "") |> Plug.Conn.halt()
+
+  defp reject_legacy_head(conn, _opts), do: conn
 end

@@ -51,7 +51,8 @@ defmodule EirinchanWeb.ManagePageController do
     end
   end
 
-  def create_session(conn, %{"username" => username, "password" => password}) do
+  def create_session(conn, _params) do
+    {username, password} = ManageSecurity.credentials(conn)
     config = Settings.current_instance_config()
     remote_ip = RequestMeta.effective_remote_ip(conn)
 
@@ -64,7 +65,7 @@ defmodule EirinchanWeb.ManagePageController do
               ModerationAudit.log(conn, "Logged in", moderator: moderator)
 
               conn
-              |> establish_moderator_session(moderator, remote_ip)
+              |> ManageSecurity.establish_session(moderator, remote_ip)
               |> redirect(to: ~p"/manage")
 
             {:error, :invalid_credentials} ->
@@ -2593,26 +2594,8 @@ defmodule EirinchanWeb.ManagePageController do
     redirect_path = logout_redirect_path(conn)
 
     conn
-    |> clear_session()
-    |> configure_session(drop: true)
+    |> ManageSecurity.end_session()
     |> redirect(to: redirect_path)
-  end
-
-  defp establish_moderator_session(conn, moderator, remote_ip) do
-    secure_token = ManageSecurity.generate_token()
-    session_fingerprint = ManageSecurity.session_fingerprint(moderator)
-    login_ip = ManageSecurity.ip_fingerprint(remote_ip)
-    issued_at = ManageSecurity.current_session_issued_at()
-
-    conn
-    |> configure_session(renew: true)
-    |> clear_session()
-    |> put_session(:moderator_user_id, moderator.id)
-    |> put_session(:secure_manage_token, secure_token)
-    |> put_session(:moderator_session_fingerprint, session_fingerprint)
-    |> put_session(:moderator_login_ip, login_ip)
-    |> put_session(:moderator_session_issued_at, issued_at)
-    |> put_session(:moderator_session_last_seen_at, issued_at)
   end
 
   defp logout_redirect_path(conn) do
@@ -3818,7 +3801,7 @@ defmodule EirinchanWeb.ManagePageController do
   defp maybe_refresh_user_session(conn, moderator, updated_user, params) do
     if moderator.id == updated_user.id and
          String.trim(to_string(Map.get(params, "password", ""))) != "" do
-      establish_moderator_session(conn, updated_user, RequestMeta.effective_remote_ip(conn))
+      ManageSecurity.establish_session(conn, updated_user, RequestMeta.effective_remote_ip(conn))
     else
       conn
     end

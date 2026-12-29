@@ -44,4 +44,32 @@ defmodule EirinchanWeb.Plugs.RuntimeParsersTest do
     assert conn.halted
     assert conn.status == 413
   end
+
+  test "rejects declared oversized data before reading a multipart body" do
+    Application.put_env(:eirinchan, :max_request_bytes, 1_048_576)
+    request = conn(:post, "/post", "") |> Plug.Conn.put_req_header("content-length", "1048577")
+    assert %{halted: true, status: 413} = RuntimeParsers.call(request, parsers: [:multipart])
+  end
+
+  test "file budget is independent of the in-memory field budget" do
+    Application.put_env(:eirinchan, :max_request_bytes, 5_000_000)
+    data = String.duplicate("x", 2_200_000)
+
+    parse = fn suffix ->
+      body =
+        "--test\r\nContent-Disposition: form-data; name=\"field\"" <>
+          suffix <> "\r\n\r\n" <> data <> "\r\n--test--\r\n"
+
+      conn(:post, "/post", body)
+      |> Plug.Conn.put_req_header("content-type", "multipart/form-data; boundary=test")
+      |> RuntimeParsers.call(parsers: [:multipart])
+    end
+
+    assert %{halted: true, status: 413} = parse.("")
+
+    assert %{body_params: %{"field" => %Plug.Upload{path: path}}} =
+             parse.("; filename=\"sample.bin\"")
+
+    assert File.stat!(path).size == byte_size(data)
+  end
 end

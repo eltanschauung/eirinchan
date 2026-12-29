@@ -81,6 +81,9 @@ defmodule EirinchanWeb.UploadedFileControllerTest do
       |> get(thread.file_path)
 
     assert response(conn, 206) != ""
+    assert [policy] = get_resp_header(conn, "content-security-policy")
+    assert policy =~ "sandbox;"
+    assert policy =~ "default-src 'none'"
     assert get_resp_header(conn, "accept-ranges") == ["bytes"]
     assert get_resp_header(conn, "content-range") == ["bytes 0-31/#{size}"]
   end
@@ -132,6 +135,39 @@ defmodule EirinchanWeb.UploadedFileControllerTest do
     assert get_resp_header(conn, "content-disposition") == [
              "attachment; filename*=UTF-8''legacy-active.svg"
            ]
+  end
+
+  test "only image types are inline in the thumbnail directory", %{conn: conn} do
+    board = board_fixture()
+    file = "/#{board.uri}/thumb/legacy.html"
+    path = Eirinchan.Uploads.filesystem_path(file)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, "test")
+    on_exit(fn -> File.rm(path) end)
+    delivered = get(conn, file)
+    assert response(delivered, 200) == "test"
+    assert ["attachment;" <> _] = get_resp_header(delivered, "content-disposition")
+    assert ["nosniff"] = get_resp_header(delivered, "x-content-type-options")
+  end
+
+  test "media delivery skips symlinks and directories", %{conn: conn} do
+    board = board_fixture()
+    file = "/#{board.uri}/src/link.png"
+    path = Eirinchan.Uploads.filesystem_path(file)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path <> ".fixture", "test")
+    File.ln_s!(path <> ".fixture", path)
+
+    on_exit(fn ->
+      File.rm(path)
+      File.rm(path <> ".fixture")
+    end)
+
+    assert conn |> get(file) |> response(404)
+    File.rm!(path)
+    File.mkdir!(path)
+    on_exit(fn -> File.rmdir(path) end)
+    assert conn |> get(file) |> response(404)
   end
 
   test "uploaded file route returns not found for missing files", %{conn: conn} do

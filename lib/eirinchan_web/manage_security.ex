@@ -1,5 +1,38 @@
 defmodule EirinchanWeb.ManageSecurity do
+  import Plug.Conn
+  alias Eirinchan.Moderation
   alias Eirinchan.Moderation.ModUser
+
+  def establish_session(conn, user, remote_ip) do
+    Plug.CSRFProtection.delete_csrf_token()
+    issued_at = current_session_issued_at()
+
+    conn
+    |> configure_session(renew: true)
+    |> clear_session()
+    |> put_session(:moderator_user_id, user.id)
+    |> put_session(:secure_manage_token, generate_token())
+    |> put_session(:moderator_session_fingerprint, session_fingerprint(user))
+    |> put_session(:moderator_login_ip, ip_fingerprint(remote_ip))
+    |> put_session(:moderator_session_issued_at, issued_at)
+    |> put_session(:moderator_session_last_seen_at, issued_at)
+  end
+
+  def end_session(conn) do
+    if user = conn.assigns[:current_moderator], do: Moderation.revoke_session(user)
+    Plug.CSRFProtection.delete_csrf_token()
+    conn |> clear_session() |> configure_session(drop: true)
+  end
+
+  # Credentials must come from a parsed body. Bound work before normalization
+  # and password verification, including for imported credentials.
+  def credentials(%{body_params: %{"username" => name, "password" => password}})
+      when is_binary(name) and byte_size(name) in 1..4096 and
+             is_binary(password) and byte_size(password) in 1..65536 do
+    if String.valid?(name) and String.valid?(password), do: {name, password}, else: {"", ""}
+  end
+
+  def credentials(_), do: {"", ""}
 
   def generate_token do
     :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
@@ -7,13 +40,14 @@ defmodule EirinchanWeb.ManageSecurity do
 
   def session_fingerprint(%ModUser{} = user) do
     secret = endpoint_secret_key_base()
+
     payload =
       Enum.join(
         [
           user.id,
           user.password_hash || "",
           user.role || "",
-          session_login_timestamp(user)
+          user.session_version
         ],
         ":"
       )
@@ -38,8 +72,9 @@ defmodule EirinchanWeb.ManageSecurity do
     idle_limit = max(Map.get(config, :mod_session_idle_minutes, 120), 1) * 60
     absolute_limit = max(Map.get(config, :mod_session_max_hours, 12), 1) * 60 * 60
 
-    expired_absolute?(issued_at, now, absolute_limit) or
-      expired_idle?(last_seen_at, now, idle_limit)
+    not is_integer(issued_at) or not is_integer(last_seen_at) or
+      issued_at > last_seen_at or last_seen_at > now or
+      now - issued_at >= absolute_limit or now - last_seen_at >= idle_limit
   end
 
   def refresh_session_activity?(last_seen_at) when is_integer(last_seen_at) do
@@ -71,22 +106,4 @@ defmodule EirinchanWeb.ManageSecurity do
     EirinchanWeb.Endpoint.config(:secret_key_base) ||
       raise "endpoint secret_key_base is not configured"
   end
-
-  defp session_login_timestamp(%ModUser{last_login_at: %DateTime{} = value}),
-    do: DateTime.to_unix(value)
-
-  defp session_login_timestamp(%ModUser{last_login_at: value}) when is_struct(value, NaiveDateTime),
-    do: value |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_unix()
-
-  defp session_login_timestamp(_user), do: 0
-
-  defp expired_absolute?(issued_at, now, absolute_limit) when is_integer(issued_at),
-    do: now - issued_at > absolute_limit
-
-  defp expired_absolute?(_, _, _), do: true
-
-  defp expired_idle?(last_seen_at, now, idle_limit) when is_integer(last_seen_at),
-    do: now - last_seen_at > idle_limit
-
-  defp expired_idle?(_, _, _), do: true
 end

@@ -6,9 +6,7 @@ defmodule Eirinchan.Tripcode do
   @command_timeout_ms 2_000
 
   @php_tripcode_script """
-  $name = $argv[1] ?? "";
-  $secure_trip_salt = $argv[2] ?? "";
-  $custom_tripcodes = json_decode($argv[3] ?? "{}", true);
+  [$name, $secure_trip_salt, $custom_tripcodes] = json_decode(fgets(STDIN), true, 512, JSON_THROW_ON_ERROR);
 
   if (!is_array($custom_tripcodes)) {
       $custom_tripcodes = array();
@@ -87,13 +85,14 @@ defmodule Eirinchan.Tripcode do
 
     if is_binary(php) do
       secure_trip_salt = config |> Map.get(:secure_trip_salt, "") |> to_string()
-      custom_tripcodes = config |> Map.get(:custom_tripcode, %{}) |> Jason.encode!()
+      custom_tripcodes = Map.get(config, :custom_tripcode, %{})
 
       timeout = Application.get_env(:eirinchan, :tripcode_command_timeout_ms, @command_timeout_ms)
 
       case Command.run(
              php,
-             ["-r", @php_tripcode_script, name, secure_trip_salt, custom_tripcodes],
+             ["-r", @php_tripcode_script, "--"],
+             stdin_line: Jason.encode!([name, secure_trip_salt, custom_tripcodes]),
              stderr_to_stdout: true,
              timeout: timeout
            ) do
