@@ -8,6 +8,27 @@ defmodule EirinchanWeb.PostViewTest do
   alias EirinchanWeb.PostComponents
   alias EirinchanWeb.PostView
 
+  test "PDFs use the bundled square icon even with old generic thumbnails" do
+    config = Config.compose()
+
+    file = %Post{
+      file_type: "application/pdf",
+      file_path: "/b/src/book.pdf",
+      thumb_path: "/b/thumb/old.png"
+    }
+
+    assert PostView.file_thumb_src(file, config) == "/static/pdf.png"
+    assert PostView.catalog_media_path(file, config) == "/static/pdf.png"
+
+    assert PostView.thumb_dimensions(file, %{config | thumb_width: 180, thumb_height: 120}) ==
+             {120, 120}
+
+    assert PostView.file_thumb_src(%{file | spoiler: true}, config) == file.thumb_path
+    custom = put_in(config, [:file_icons, ".pdf"], "custom.png")
+    assert PostView.file_thumb_src(file, custom) == file.thumb_path
+    assert PostView.file_thumb_src(%{file | file_type: "audio/mpeg"}, config) == file.thumb_path
+  end
+
   test "index and catalog pagination share accessible previous, page, and next controls" do
     pages = Enum.map(1..3, &%{num: &1, link: "/page/#{&1}"})
     page_data = %{page: 2, total_pages: 3, pages: pages}

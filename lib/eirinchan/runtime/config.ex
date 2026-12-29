@@ -356,7 +356,7 @@ defmodule Eirinchan.Runtime.Config do
       ".flac" => "flac.png",
       ".wav" => "wav.png",
       ".swf" => "swf.png",
-      ".pdf" => "file.png",
+      ".pdf" => "pdf.png",
       "default" => "file.png"
     },
     minimum_copy_resize: false,
