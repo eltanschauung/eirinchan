@@ -655,12 +655,17 @@ defmodule EirinchanWeb.PostView do
       nil
     else
       dimensions =
-        fit_dimensions(
-          Map.get(file, :image_width),
-          Map.get(file, :image_height),
-          max_width,
-          max_height
-        )
+        if bundled_pdf_icon?(file, config) do
+          side = min(max_width, max_height)
+          {side, side}
+        else
+          fit_dimensions(
+            Map.get(file, :image_width),
+            Map.get(file, :image_height),
+            max_width,
+            max_height
+          )
+        end
 
       if Map.get(file, :spoiler, false) do
         scale_dimensions_to_width(
@@ -850,6 +855,9 @@ defmodule EirinchanWeb.PostView do
       has_embed?(post) ->
         youtube_thumbnail(post.embed)
 
+      bundled_pdf_icon?(post, config) ->
+        pdf_icon_path(config)
+
       present?(post.thumb_path) ->
         post.thumb_path
 
@@ -882,6 +890,9 @@ defmodule EirinchanWeb.PostView do
       deleted_file?(file) ->
         Map.get(config, :image_deleted)
 
+      bundled_pdf_icon?(file, config) ->
+        pdf_icon_path(config)
+
       present?(file.thumb_path) ->
         file.thumb_path
 
@@ -889,6 +900,18 @@ defmodule EirinchanWeb.PostView do
         file.file_path
     end
   end
+
+  # Older uploads have a copy of the generic icon in their thumbnail directory.
+  defp bundled_pdf_icon?(
+         %{file_type: "application/pdf"} = file,
+         %{file_thumb: nil, file_icons: %{".pdf" => "pdf.png"}}
+       ) do
+    not deleted_file?(file) and not Map.get(file, :spoiler, false)
+  end
+
+  defp bundled_pdf_icon?(_, _), do: false
+
+  defp pdf_icon_path(config), do: String.trim_trailing(config.dir.static, "/") <> "/pdf.png"
 
   def deleted_file?(file) do
     Map.get(file, :file_path) == @deleted_file_sentinel
