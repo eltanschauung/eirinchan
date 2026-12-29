@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{if @current, do: @current.name, else: "Overview"} · Eirinchan code map</title>
+  <style><%= raw(css()) %></style>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5">
+        <path d="M7 7v18m0-9h10q8 0 8-8" />
+        <circle cx="7" cy="6" r="4" fill="#ffd196"/><circle cx="7" cy="26" r="4" fill="#ffd196"/><circle cx="25" cy="6" r="4" fill="#ffd196"/>
+      </svg>
+      <strong>Eirinchan</strong><span class="slash">/</span> Code map
+      <a href="/manage">Manage ↗</a>
+    </div>
+  </header>
+  <div class="wrap shell">
+    <nav aria-label="Reading paths">
+      <a href="/codemap" aria-current={if is_nil(@current), do: "page"}><span>◎</span>System overview</a>
+      <h2>Follow a request</h2>
+      <a :for={{path, i} <- Enum.with_index(@paths, 1)} href={"/codemap?flow=#{path.id}"}
+         aria-current={if @current && path.id == @current.id, do: "page"}>
+        <span>{String.pad_leading(to_string(i), 2, "0")}</span>{path.name}
+      </a>
+    </nav>
+    <main>
+      <%= if @current do %>
+      <div class="route"><span>{@current.route}</span></div>
+      <h1>{@current.question}</h1>
+      <p class="intro">{@current.summary}</p>
+      <fieldset>
+        <legend>Select a step to inspect its code</legend>
+        <div class="trace">
+          <div class="step" :for={{step, i} <- Enum.with_index(@current.steps, 1)}>
+            <input id={"s#{i}"} type="radio" name="step" checked={i == @step} aria-controls={"detail#{i}"} />
+            <label for={"s#{i}"}>
+              <span class="meta"><b>{i}</b>{step.layer}</span>
+              <strong>{step.title}</strong>
+              <code>{Path.basename(step.file)}</code>
+            </label>
+            <article id={"detail#{i}"} aria-label={step.title}>
+              <div>
+                <h2>Step {i} of {length(@current.steps)}</h2>
+                <h3>{step.title}</h3>
+                <p>{step.description}</p>
+                <div class="output"><b>Result</b> {step.output}</div>
+              </div>
+              <aside>
+                <h2>Find it in the repo</h2>
+                <a href={source(step.file)} target="_blank" rel="noreferrer">{step.file} ↗</a>
+                <h2>Search in file</h2>
+                <code>{step.anchor}</code>
+                <label :if={i < length(@current.steps)} class="next" for={"s#{i + 1}"}>Next step →</label>
+                <a :if={i == length(@current.steps)} class="next" href="#practice">Try the exercise ↓</a>
+              </aside>
+            </article>
+          </div>
+        </div>
+      </fieldset>
+      <section id="practice">
+        <h2>Think like a maintainer</h2>
+        <details>
+          <summary>{@current.exercise}</summary>
+          <p>{@current.answer}</p>
+        </details>
+        <a class="file" href={source(@current.test)} target="_blank" rel="noreferrer">Read the test ↗ <code>{@current.test}</code></a>
+      </section>
+      <% else %>
+        <div class="route">Architecture / 12 reading paths</div>
+        <h1>How Eirinchan fits together</h1>
+        <p class="intro">Start with something you do on the site. Choose a box to see the files behind it, or <a href="/codemap?flow=thread">follow a thread from URL to HTML →</a></p>
+        <div class="architecture">
+          <a class="hub" href="/codemap?flow=browser">
+            <b>Browser</b><span>HTML forms and JavaScript send requests and display responses.</span>
+          </a>
+          <div class="wire">↓ HTTP request <span>↑ HTML or JSON</span></div>
+          <a class="hub gateway" href="/codemap?flow=thread&amp;step=1">
+            <b>Phoenix router &amp; plugs</b><span>Choose an action and prepare its context.</span>
+          </a>
+          <div class="branches">
+            <div>
+              <h2>Read</h2>
+              <a href="/codemap?flow=thread&amp;step=2"><b>ThreadController</b>Assemble a thread</a>
+              <a href="/codemap?flow=thread&amp;step=3"><b>Posts.ThreadLookup</b>Load the replies</a>
+              <a href="/codemap?flow=quotes"><b>PostView</b>Resolve quote links</a>
+            </div>
+            <div>
+              <h2>Write</h2>
+              <a href="/codemap?flow=reply"><b>PostController</b>Accept a submission</a>
+              <a href="/codemap?flow=reply&amp;step=2"><b>Posts.Submission</b>Apply the rules</a>
+              <a href="/codemap?flow=reply&amp;step=3"><b>Posts.Persistence</b>Commit the changes</a>
+            </div>
+            <div>
+              <h2>Moderate</h2>
+              <a href="/codemap?flow=staff&amp;step=3"><b>ModeratorPermissions</b>Check staff authority</a>
+              <a href="/codemap?flow=reports&amp;step=2"><b>ManagePageController</b>Choose a target</a>
+              <a href="/codemap?flow=reports&amp;step=3"><b>Bans &amp; Reports</b>Record the decision</a>
+            </div>
+          </div>
+          <h2>Shared state across these paths</h2>
+          <div class="stores">
+            <a href="/codemap?flow=reply&amp;step=3"><b>PostgreSQL</b>Durable records</a>
+            <a href="/codemap?flow=refresh&amp;step=3"><b>Fragment cache</b>Reusable results</a>
+            <a href="/codemap?flow=build"><b>Build queue</b>Work to publish</a>
+          </div>
+        </div>
+        <section>
+          <h2>Where would you start?</h2>
+          <p>Choose the first place where reality differs from what you expected.</p>
+          <div class="symptoms">
+            <a href="/codemap?flow=browser">Nothing happens on click →</a>
+            <a href="/codemap?flow=upload">An upload is rejected →</a>
+            <a href="/codemap?flow=auth">Posting needs a grant →</a>
+            <a href="/codemap?flow=theme">The wrong style loads →</a>
+            <a href="/codemap?flow=watch">Unread counts look wrong →</a>
+            <a href="/codemap?flow=refresh">The page looks stale →</a>
+          </div>
+        </section>
+      <% end %>
+      <details class="guide">
+        <summary>How to read the source tree</summary>
+        <p>Begin at the URL in <code>lib/eirinchan_web/router.ex</code>. Search for the fixed part of the path. Words starting with a colon stand for values supplied by the URL.</p>
+        <dl>
+          <dt>lib/eirinchan_web/</dt><dd>HTTP and HTML. A plug prepares or stops the request. A controller chooses work and a response. HEEx templates turn assigned data into markup.</dd>
+          <dt>lib/eirinchan/</dt><dd>Application rules and data. For example, <code>Eirinchan.Posts.Persistence</code> lives in <code>lib/eirinchan/posts/persistence.ex</code>. Look near the top for aliases that shorten names.</dd>
+          <dt>priv/repo/migrations/</dt><dd>Database changes in order. Compare a migration with the Ecto schema to see how stored columns become Elixir fields.</dd>
+          <dt>assets/js/</dt><dd>Browser interactions. Start here when clicking does nothing. Use the Network panel to see whether a request reached the server.</dd>
+          <dt>test/</dt><dd>Executable examples. Read the setup to learn the starting conditions, then read the assertions to find the expected behavior.</dd>
+        </dl>
+        <p><code>def</code> defines a public function. <code>defp</code> keeps one inside the module. <code>|&gt;</code> passes the result into the next call. In a <code>with</code> chain, look for the first value that fails to match the pattern on the left of <code>&lt;-</code>.</p>
+      </details>
+      <footer>Steps show the important decisions, with intermediate calls omitted. Source links open the public main-release branch, which can differ from the deployed site.</footer>
+    </main>
+  </div>
+</body>
+</html>
