@@ -84,7 +84,7 @@ async function setup({deleteChecked = false, configureWindow, pageKind = "index"
   };
 
   dom.window.eval(updaterSource);
-  await delay(5);
+  await new Promise((resolve) => dom.window.jQuery(() => resolve()));
   return {dom, requests};
 }
 
@@ -100,7 +100,7 @@ test("a checked delete control pauses live updates until it is cleared", async (
 
   checkbox.checked = false;
   dom.window.jQuery(checkbox).trigger("change");
-  await delay(25);
+  await waitForRequest(requests, 0);
 
   assert.equal(requests.length, 1);
   assert.equal(toggle.getAttribute("aria-pressed"), "true");
@@ -113,7 +113,7 @@ test("checking a delete control aborts an in-flight update", async () => {
   const toggle = dom.window.document.getElementById("update_thread");
   const checkbox = dom.window.document.getElementById("delete_1");
 
-  await delay(25);
+  await waitForRequest(requests, 0);
   assert.equal(requests.length, 1);
 
   checkbox.checked = true;
@@ -141,7 +141,7 @@ test("index features prepare a replacement before the updater commits it", async
     }
   });
 
-  await delay(25);
+  await waitForRequest(requests, 0);
   assert.equal(requests.length, 1);
 
   requests[0].resolve(`<!doctype html><html><body>
@@ -166,7 +166,7 @@ test("a reply post invalidates an older in-flight thread fragment", async () => 
   const form = dom.window.document.querySelector("form[data-post-form]");
   const target = dom.window.document.getElementById("thread-refresh-target");
 
-  await delay(25);
+  await waitForRequest(requests, 0);
   assert.equal(requests.length, 1);
 
   $(form).data("ajax-posting", true);
@@ -212,7 +212,7 @@ test("thread updates replace changed ownership markers but retain unchanged repl
   const oldUnchanged = dom.window.document.getElementById("reply_2");
   const observer = new dom.window.MutationObserver(() => {});
   observer.observe(target, {childList: true});
-  await delay(25);
+  await waitForRequest(requests, 0);
   assert.equal(requests.length, 1);
   requests[0].resolve(`<!doctype html><html><body>
     <div id="thread-refresh-target" data-fragment-md5="fresh">
@@ -293,7 +293,7 @@ test("thread refreshes defer until an unsuccessful post attempt clears", async (
   assert.equal(requests.length, 1);
 
   $(form).removeData("ajax-posting");
-  await delay(25);
+  await waitForRequest(requests, 1);
   assert.equal(requests.length, 2);
   dom.window.close();
 });
