@@ -31,7 +31,7 @@ defmodule EirinchanWeb.Plugs.RuntimeParsers do
 
       [size] when byte_size(size) <= 20 ->
         case Integer.parse(size) do
-          {bytes, ""} when bytes in 0..limit -> :ok
+          {bytes, ""} when bytes >= 0 and bytes <= limit -> :ok
           _ -> raise Plug.Parsers.RequestTooLargeError
         end
 

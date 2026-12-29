@@ -829,14 +829,12 @@ defmodule Eirinchan.Uploads do
 
     case Command.run(
            ffmpeg,
-           [
+           Video.input_options(source_ext) ++ [
              "-y",
              "-nostdin",
              "-hide_banner",
              "-loglevel",
              "error",
-             "-codec_whitelist",
-             Video.codec_whitelist(source_ext),
              "-i",
              source_path,
              "-frames:v",

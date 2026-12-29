@@ -116,7 +116,7 @@ defmodule Eirinchan.Uploads.Thumbnail do
         "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=bayer"
 
     args =
-      ~w(-nostdin -y -v error -max_pixels 16777216 -codec_whitelist gif -f gif -i) ++
+      Uploads.Video.input_options(".gif") ++ ~w(-nostdin -y -v error -max_pixels 16777216 -i) ++
         [
           source,
           "-vf",

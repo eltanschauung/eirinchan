@@ -20,25 +20,45 @@ defmodule Eirinchan.Uploads.Video do
                     end)
                     |> Map.merge(%{
                       ".avif" => "av1,libdav1d,libaom-av1",
-                      ".webp" => "webp,libwebp"
+                      ".webp" => "webp,libwebp",
+                      ".gif" => "gif"
                     })
+
+  # Accept only local inputs of the expected container type. In particular
+  # probing should never open network protocols or auto-select a playlist.
+  @formats %{
+    ".mp4" => "mov",
+    ".webm" => "matroska",
+    ".avif" => "mov",
+    ".webp" => "webp_pipe",
+    ".gif" => "gif"
+  }
+  def input_options(ext) do
+    [
+      "-protocol_whitelist",
+      "file",
+      "-f",
+      Map.fetch!(@formats, ext),
+      "-codec_whitelist",
+      codec_whitelist(ext)
+    ]
+  end
 
   def video_metadata(path, ext, config) do
     ffprobe = get_in(config, [:webm, :ffprobe_path]) || "ffprobe"
 
     case Command.run(
            ffprobe,
-           [
-             "-v",
-             "quiet",
-             "-codec_whitelist",
-             codec_whitelist(ext),
-             "-print_format",
-             "json",
-             "-show_format",
-             "-show_streams",
-             path
-           ],
+           input_options(ext) ++
+             [
+               "-v",
+               "quiet",
+               "-print_format",
+               "json",
+               "-show_format",
+               "-show_streams",
+               path
+             ],
            stderr_to_stdout: true
          ) do
       {output, 0} ->
@@ -96,7 +116,7 @@ defmodule Eirinchan.Uploads.Video do
   # A failed probe leaves dimensions unset. Do not allow thumbnail generation
   # to turn an unsupported stream or disallowed soundtrack into an accepted post.
   def validate_video_probe(%{ext: ext, image_width: w, image_height: h})
-       when ext in @video_extensions do
+      when ext in @video_extensions do
     if is_integer(w) and w > 0 and is_integer(h) and h > 0,
       do: :ok,
       else: {:error, :invalid_video}
@@ -141,27 +161,28 @@ defmodule Eirinchan.Uploads.Video do
     {width, height} = thumbnail_dimensions_for_video(metadata, config, op?)
     midpoint = max(floor(Map.get(metadata, :duration, 0.0) / 2), 0)
 
-    args = [
-      "-y",
-      "-strict",
-      "-2",
-      "-ss",
-      Integer.to_string(midpoint),
-      "-codec_whitelist",
-      codec_whitelist(metadata.ext),
-      "-i",
-      source,
-      "-v",
-      "quiet",
-      "-an",
-      "-vframes",
-      "1",
-      "-f",
-      "mjpeg",
-      "-vf",
-      "scale=#{width}:#{height}",
-      destination
-    ]
+    args =
+      input_options(metadata.ext) ++
+        [
+          "-nostdin",
+          "-y",
+          "-strict",
+          "-2",
+          "-ss",
+          Integer.to_string(midpoint),
+          "-i",
+          source,
+          "-v",
+          "quiet",
+          "-an",
+          "-vframes",
+          "1",
+          "-f",
+          "mjpeg",
+          "-vf",
+          "scale=#{width}:#{height}",
+          destination
+        ]
 
     case Command.run(ffmpeg, args, stderr_to_stdout: true) do
       {_output, 0} ->
@@ -180,27 +201,27 @@ defmodule Eirinchan.Uploads.Video do
 
     case Command.run(
            ffmpeg,
-           [
-             "-y",
-             "-strict",
-             "-2",
-             "-ss",
-             "0",
-             "-codec_whitelist",
-             codec_whitelist(metadata.ext),
-             "-i",
-             source,
-             "-v",
-             "quiet",
-             "-an",
-             "-vframes",
-             "1",
-             "-f",
-             "mjpeg",
-             "-vf",
-             "scale=#{width}:#{height}",
-             destination
-           ],
+           input_options(metadata.ext) ++
+             [
+               "-nostdin",
+               "-y",
+               "-strict",
+               "-2",
+               "-ss",
+               "0",
+               "-i",
+               source,
+               "-v",
+               "quiet",
+               "-an",
+               "-vframes",
+               "1",
+               "-f",
+               "mjpeg",
+               "-vf",
+               "scale=#{width}:#{height}",
+               destination
+             ],
            stderr_to_stdout: true
          ) do
       {_output, 0} ->
