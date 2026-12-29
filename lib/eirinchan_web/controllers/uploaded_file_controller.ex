@@ -4,6 +4,7 @@ defmodule EirinchanWeb.UploadedFileController do
   alias Eirinchan.Uploads
   alias EirinchanWeb.CacheControl
 
+  @thumbnail_extensions ~w(.png .jpg .jpeg .gif .bmp .webp .avif .jxl)
   @inline_source_extensions ~w(.png .jpg .jpeg .gif .bmp .webp .avif .jxl .webm .mp4 .mp3 .ogg .flac .wav .txt)
 
   def show(conn, %{"board" => board, "filename" => filename}) do
@@ -15,38 +16,50 @@ defmodule EirinchanWeb.UploadedFileController do
   end
 
   defp send_asset(conn, board, bucket, filename) do
-    if filename != Path.basename(filename) do
-      send_resp(conn, :not_found, "File not found")
+    root = Uploads.board_root()
+
+    with true <- Regex.match?(~r/\A[a-zA-Z0-9_]{1,32}\z/, board),
+         true <- safe_filename?(filename),
+         board_dir = Path.join(root, board),
+         {:ok, %{type: :directory}} <- File.lstat(board_dir),
+         bucket_dir = Path.join(board_dir, bucket),
+         {:ok, %{type: :directory}} <- File.lstat(bucket_dir),
+         path = Path.join(bucket_dir, filename),
+         {:ok, %{type: :regular, size: size}} <- File.lstat(path) do
+      conn
+      |> put_resp_header("cache-control", CacheControl.cache_control_for_upload_bucket(bucket))
+      |> put_resp_header("accept-ranges", "bytes")
+      |> put_resp_header(
+        "content-security-policy",
+        "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+      )
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> put_upload_delivery_headers(bucket, filename, path)
+      |> maybe_send_ranged_file(path, size)
     else
-      path = Uploads.filesystem_path("/#{board}/#{bucket}/#{filename}")
-
-      if File.exists?(path) do
-        size = File.stat!(path).size
-
-        conn
-        |> put_resp_header("cache-control", CacheControl.cache_control_for_upload_bucket(bucket))
-        |> put_resp_header("accept-ranges", "bytes")
-        |> put_upload_delivery_headers(bucket, filename, path)
-        |> maybe_send_ranged_file(path, size)
-      else
-        send_resp(conn, :not_found, "File not found")
-      end
+      _ -> send_resp(conn, :not_found, "File not found")
     end
   end
 
-  defp put_upload_delivery_headers(conn, "thumb", _filename, path) do
-    put_resp_content_type(conn, content_type_for_path(path))
+  defp safe_filename?(name) do
+    name not in ["", ".", ".."] and byte_size(name) <= 255 and
+      not String.contains?(name, ["/", "\\", <<0>>])
   end
 
-  defp put_upload_delivery_headers(conn, "src", filename, path) do
-    if Path.extname(path) |> String.downcase() |> then(&(&1 in @inline_source_extensions)) do
+  defp put_upload_delivery_headers(conn, bucket, filename, path) do
+    extensions = if bucket == "thumb", do: @thumbnail_extensions, else: @inline_source_extensions
+
+    if String.downcase(Path.extname(path)) in extensions do
       put_resp_content_type(conn, content_type_for_path(path))
     else
       encoded_filename = URI.encode(filename, &URI.char_unreserved?/1)
 
       conn
       |> put_resp_content_type("application/octet-stream")
-      |> put_resp_header("content-disposition", "attachment; filename*=UTF-8''#{encoded_filename}")
+      |> put_resp_header(
+        "content-disposition",
+        "attachment; filename*=UTF-8''#{encoded_filename}"
+      )
     end
   end
 
@@ -80,7 +93,7 @@ defmodule EirinchanWeb.UploadedFileController do
     end
   end
 
-  defp parse_single_byte_range("bytes=" <> rest, size) do
+  defp parse_single_byte_range("bytes=" <> rest, size) when byte_size(rest) <= 64 and size > 0 do
     case String.split(rest, ",", parts: 2) do
       [single] -> parse_single_range_spec(String.trim(single), size)
       _ -> :error
