@@ -147,6 +147,7 @@ defmodule Eirinchan.Settings do
     with {:ok, decoded} <- Jason.decode(raw_json),
          true <- is_map(decoded),
          normalized <- Config.normalize_override_keys(decoded),
+         :ok <- Eirinchan.Antispam.Filter.validate(normalized),
          :ok <- persist_instance_config_raw_json(raw_json, expected) do
       {:ok, normalized}
     else

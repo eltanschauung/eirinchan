@@ -101,7 +101,10 @@ defmodule EirinchanWeb.PublicControllerHelpers do
   def watcher_metrics(_snapshot), do: @empty_watcher_metrics
 
   def browser_challenge_required?(conn, config) do
-    BrowserAbuse.challenge_required?(RequestMeta.public_identity(conn), config)
+    request = RequestMeta.public_identity(conn)
+    BrowserAbuse.challenge_required?(request, config) or
+      (get_in(config,[:captcha,:enabled]) == true and is_binary(config.captcha[:dynamic]) and
+        Eirinchan.Captcha.applies?(config.captcha,request))
   end
 
   def thread_watch_state(%Plug.Conn{} = conn, board_uri) do

@@ -207,6 +207,11 @@ defmodule EirinchanWeb.PostController do
         |> PostOutcomes.mark(:post, :accepted, upload?)
         |> respond_created(board, post, params, meta)
 
+      {:error, {:filter_rejected, message}} ->
+        conn
+        |> PostOutcomes.mark(:post, :antispam, upload?)
+        |> respond_error(:antispam, error_status(:antispam), message, config)
+
       {:error, :banned} ->
         conn
         |> PostOutcomes.mark(:post, :banned, upload?)

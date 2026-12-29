@@ -5,7 +5,7 @@ defmodule Eirinchan.Antispam do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Eirinchan.Antispam.{FloodEntry, SearchQuery}
+  alias Eirinchan.Antispam.{Filter, FloodEntry, Policy, Robot, SearchQuery}
   alias Eirinchan.Antispam.PublicActivityPolicy
   alias Eirinchan.Boards.BoardRecord
   alias Eirinchan.BrowserAbuse
@@ -18,39 +18,69 @@ defmodule Eirinchan.Antispam do
     body = normalize_query(Map.get(attrs, "body")) || ""
     op? = is_nil(blank_to_nil(Map.get(attrs, "thread")))
 
-    cond do
-      country_url_only?(attrs, body, config) ->
-        {:error, :antispam}
+    request = if opts[:prepared], do: request, else: Filter.prepare(attrs, request, config)
 
-      too_many_links?(body, config) ->
-        {:error, :toomanylinks}
+    post =
+      request_dimensions(request)
+      |> Map.merge(%{
+        board_id: board.id,
+        board: board.uri,
+        attrs: attrs,
+        body: body,
+        body_hash: body_hash(attrs),
+        activity: "post",
+        op?: op?,
+        is_reply: not op?,
+        ocr: opts[:ocr],
+        file_hash: request[:filter_hash],
+        urls: request[:filter_urls] || [],
+        names: Enum.map(Eirinchan.Posts.UploadPreparation.uploads(attrs), & &1.filename)
+      })
 
-      too_many_cites?(body, config) ->
-        {:error, :toomanycites}
+    if kind = opts[:lock_for], do: lock_post_scope(repo, kind)
+    now = DateTime.utc_now()
+    moderator = request[:moderator] || request["moderator"]
+    bypass = config.mod.flood || config.mod.bypass_filters
 
-      too_many_cross_board_links?(body, config) ->
-        {:error, :toomanycross}
+    result =
+      if bypass?(moderator, board, bypass),
+        do: :ok,
+        else: evaluate_filters(repo, board, post, config, now, opts[:preview])
 
-      true ->
-        dimensions = request_dimensions(request)
+    with :ok <- result do
+      skip =
+        opts[:preview] || is_binary(opts[:ocr]) ||
+          bypass?(moderator, board, config.mod.postunoriginal)
 
-        post =
-          %{
-            board_id: board.id,
-            body: body,
-            body_hash: body_hash(attrs),
-            activity: "post",
-            op?: op?
-          }
-          |> Map.merge(dimensions)
-
-        if kind = opts[:lock_for], do: lock_post_scope(repo, kind)
-        now = DateTime.utc_now()
-        with :ok <- evaluate_dimension_limits(repo, post, config, now) do
-          evaluate_filters(repo, board, post, config, now)
-        end
+      Robot.check(repo, post, config, now, skip)
     end
   end
+
+  @levels %{"admin" => 30, "mod" => 20, "janitor" => 10}
+  defp bypass?(%ModUser{role: role} = user, board, minimum) do
+    level = if is_binary(minimum), do: @levels[String.downcase(minimum)], else: minimum
+
+    is_integer(level) and Map.get(@levels, role, 0) >= level and
+      Eirinchan.Moderation.board_access?(user, board)
+  end
+
+  defp bypass?(_, _, _), do: false
+
+  def check_images(%{upload?: true, config: %{tesseract_ocr: true}} = submission) do
+    case Eirinchan.Antispam.OCR.text(submission.attrs, submission.config) do
+      [] ->
+        :ok
+
+      lines ->
+        check_post(submission.board, submission.attrs, submission.request, submission.config,
+          repo: submission.repo,
+          prepared: true,
+          ocr: Enum.join(lines, "\n")
+        )
+    end
+  end
+
+  def check_images(_), do: :ok
 
   def log_post(%BoardRecord{} = board, attrs, request, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
@@ -63,6 +93,8 @@ defmodule Eirinchan.Antispam do
       browser_ref: dimensions.browser_ref,
       client_key: dimensions.client_key,
       body_hash: body_hash(attrs),
+      file_hash: request[:filter_hash],
+      is_reply: not is_nil(blank_to_nil(attrs["thread"])),
       activity: "post"
     })
     |> repo.insert()
@@ -82,6 +114,9 @@ defmodule Eirinchan.Antispam do
   def reserve_upload_attempt(%BoardRecord{} = board, attrs, request, config, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
 
+    request = if opts[:prepared], do: request, else: Filter.prepare(attrs, request, config)
+    opts = Keyword.put(opts, :prepared, true)
+
     repo.transaction(fn ->
       # Check and account together across boards, but release before expensive
       # image/video preparation. Failed processing remains an attempt.
@@ -99,7 +134,12 @@ defmodule Eirinchan.Antispam do
   defp lock_post_scope(repo, kind) do
     start = System.monotonic_time()
     lock_antispam_scope(repo, "post")
-    :telemetry.execute([:eirinchan, :antispam, :lock], %{wait: System.monotonic_time() - start}, %{kind: kind})
+
+    :telemetry.execute(
+      [:eirinchan, :antispam, :lock],
+      %{wait: System.monotonic_time() - start},
+      %{kind: kind}
+    )
   end
 
   def check_public_action(%BoardRecord{} = board, action, attrs, request, config, opts \\ []) do
@@ -111,9 +151,18 @@ defmodule Eirinchan.Antispam do
     else
       entry = public_action_entry(action, attrs, request)
 
-      with :ok <- evaluate_dimension_limits(repo, entry, config, now) do
-        evaluate_filters(repo, board, entry, config, now)
-      end
+      entry =
+        Map.merge(entry, %{
+          board_id: board.id,
+          board: board.uri,
+          attrs: %{},
+          names: [],
+          urls: [],
+          file_hash: nil,
+          is_reply: false
+        })
+
+      evaluate_filters(repo, board, entry, config, now, false)
     end
   end
 
@@ -304,12 +353,15 @@ defmodule Eirinchan.Antispam do
     retention_seconds = max(Map.get(config, :antispam_retention_seconds, 172_800), 0)
     cutoff = DateTime.add(DateTime.utc_now(), -retention_seconds, :second)
 
+    flood_cutoff = DateTime.add(DateTime.utc_now(), -Policy.retention(config), :second)
+
     {flood_count, _} =
-      repo.delete_all(from entry in FloodEntry, where: entry.inserted_at < ^cutoff)
+      repo.delete_all(from(entry in FloodEntry, where: entry.inserted_at < ^flood_cutoff))
 
     {activity_count, _} =
-      repo.delete_all(from entry in SearchQuery, where: entry.inserted_at < ^cutoff)
+      repo.delete_all(from(entry in SearchQuery, where: entry.inserted_at < ^cutoff))
 
+    Robot.purge(repo, config)
     flood_count + activity_count
   end
 
@@ -351,187 +403,106 @@ defmodule Eirinchan.Antispam do
     from(entry in queryable, where: entry.inserted_at >= ^cutoff)
   end
 
-  defp evaluate_filters(repo, board, post, config, now) do
-    config.filters
-    |> List.wrap()
-    |> Enum.reduce_while(:ok, fn filter, :ok ->
-      if reject_filter_matches?(repo, board, post, filter, config, now) do
-        record_browser_signal(post, "filter:#{filter_reason(filter)}", config, repo)
-        {:halt, {:error, filter_reason(filter)}}
+  defp evaluate_filters(repo, board, post, config, now, preview) do
+    custom = fn
+      "check_thread_limit" -> thread_limit_exceeded?(repo, board, post, config, now)
+      "country_url_only" -> country_url_only?(post.attrs, post.body, config)
+      "max_links" -> too_many_links?(post.body, config)
+      "max_cites" -> too_many_cites?(post.body, config)
+      "max_cross" -> too_many_cross_board_links?(post.body, config)
+    end
+
+    rules = Policy.rules(config, post.activity)
+
+    matches =
+      Enum.reduce_while(rules, [], fn raw, acc ->
+        rule = Policy.string_keys(raw)
+
+        if Filter.valid?(rule) and Filter.matches?(rule["condition"], post, repo, now, custom) do
+          if rejects?(rule), do: {:halt, [rule | acc]}, else: {:cont, [rule | acc]}
+        else
+          {:cont, acc}
+        end
+      end)
+
+    # The early admission pass is repeated under the lock only on success.
+    # Apply actions on the terminal pass, once, even for a rejected attempt.
+    if preview && (matches == [] or not rejects?(hd(matches))) do
+      :ok
+    else
+      Enum.reduce_while(Enum.reverse(matches), :ok, fn rule, :ok ->
+        case apply_filter(rule, post, repo, config, now) do
+          :ok -> {:cont, :ok}
+          error -> {:halt, error}
+        end
+      end)
+    end
+  end
+
+  defp rejects?(%{"action" => "ban"} = rule), do: rule["reject"] != false
+  defp rejects?(rule), do: rule["action"] == "reject" or rule["add_note"] != true
+
+  defp apply_filter(rule, post, repo, config, now) do
+    with :ok <- note(rule, post, repo),
+         :ok <- ban(rule, post, repo, now) do
+      if rejects?(rule) do
+        reason = filter_reason(rule)
+
+        signal =
+          case rule["signal"] do
+            dim when dim in ~w(ip_subnet browser_ref client_key global) -> "rate_limit:" <> dim
+            _ -> "filter:#{reason}"
+          end
+
+        unless rule["condition"]["custom"] in ~w(country_url_only max_links max_cites max_cross),
+          do: record_browser_signal(post, signal, config, repo)
+
+        cond do
+          post.activity == "post" and is_binary(rule["message"]) ->
+            {:error, {:filter_rejected, rule["message"]}}
+
+          post.activity == "post" and rule["action"] == "ban" ->
+            {:error, :banned}
+
+          true ->
+            {:error, reason}
+        end
       else
-        {:cont, :ok}
-      end
-    end)
-  end
-
-  defp evaluate_dimension_limits(repo, post, config, now) do
-    base_window = non_negative_integer(Map.get(config, :flood_time), 0)
-
-    limits = [
-      {:ip_subnet, post.ip_subnet, Map.get(config, :flood_ip_count, 1), base_window},
-      {
-        :browser_ref,
-        post.browser_ref,
-        Map.get(config, :flood_browser_count, 1),
-        Map.get(config, :flood_time_browser) || base_window
-      },
-      {
-        :client_key,
-        post.client_key,
-        Map.get(config, :flood_client_count, 1),
-        Map.get(config, :flood_time_client) || base_window
-      },
-      {
-        nil,
-        :global,
-        Map.get(config, :flood_global_count, 300),
-        Map.get(config, :flood_global_window, 60)
-      }
-    ]
-
-    case Enum.find(limits, fn {field_name, value, count, window} ->
-           flood_dimension_limited?(
-             repo,
-             post.activity,
-             field_name,
-             value,
-             count,
-             window,
-             now
-           )
-         end) do
-      {field_name, _value, _count, _window} ->
-        record_browser_signal(post, "rate_limit:#{field_name || :global}", config, repo)
-        {:error, :antispam}
-
-      nil ->
         :ok
-    end
-  end
-
-  defp flood_dimension_limited?(_repo, _activity, _field, nil, _count, _window, _now),
-    do: false
-
-  defp flood_dimension_limited?(_repo, _activity, _field, _value, count, _window, _now)
-       when not is_integer(count) or count <= 0,
-       do: false
-
-  defp flood_dimension_limited?(_repo, _activity, _field, _value, _count, window, _now)
-       when not is_integer(window) or window <= 0,
-       do: false
-
-  defp flood_dimension_limited?(repo, activity, field_name, value, count, window, now) do
-    cutoff = DateTime.add(now, -window, :second)
-
-    from(entry in FloodEntry, where: entry.activity == ^activity)
-    |> maybe_query_by_dimension(field_name, value)
-    |> query_since(cutoff)
-    |> repo.aggregate(:count, :id)
-    |> Kernel.>=(count)
-  end
-
-  defp reject_filter_matches?(repo, board, post, filter, config, now) do
-    action = filter[:action] || filter["action"] || "reject"
-    condition = filter[:condition] || filter["condition"] || %{}
-
-    action == "reject" and condition_matches?(repo, board, post, condition, config, now)
-  end
-
-  defp condition_matches?(repo, board, post, condition, config, now) do
-    Enum.all?(condition, fn
-      {"flood-match", fields} -> flood_match?(repo, board, post, condition, fields, now)
-      {:flood_match, fields} -> flood_match?(repo, board, post, condition, fields, now)
-      {"flood-time", _} -> true
-      {:flood_time, _} -> true
-      {"flood-count", _} -> true
-      {:flood_count, _} -> true
-      {"custom", "check_thread_limit"} -> thread_limit_exceeded?(repo, board, post, config, now)
-      {:custom, "check_thread_limit"} -> thread_limit_exceeded?(repo, board, post, config, now)
-      {"!body", pattern} -> not regex_match?(post.body, pattern)
-      {:"!body", pattern} -> not regex_match?(post.body, pattern)
-      {"body", pattern} -> regex_match?(post.body, pattern)
-      {:body, pattern} -> regex_match?(post.body, pattern)
-      {"OP", expected} -> post.op? == truthy?(expected)
-      {:OP, expected} -> post.op? == truthy?(expected)
-      {"op", expected} -> post.op? == truthy?(expected)
-      {:op, expected} -> post.op? == truthy?(expected)
-      {_unknown, _value} -> true
-    end)
-  end
-
-  defp flood_match?(repo, board, post, condition, fields, now) do
-    window = condition["flood-time"] || condition[:flood_time] || condition["flood_time"] || 0
-
-    threshold =
-      condition["flood-count"] || condition[:flood_count] || condition["flood_count"] || 1
-
-    fields = Enum.map(List.wrap(fields), &to_string/1)
-
-    if window in [nil, 0] do
-      false
-    else
-      recent_matching_posts(repo, board.id, post, fields, now, window) >= threshold
-    end
-  end
-
-  defp recent_matching_posts(repo, board_id, post, fields, now, window_seconds) do
-    cutoff = DateTime.add(now, -window_seconds, :second)
-
-    from(entry in FloodEntry,
-      where:
-        entry.board_id == ^board_id and entry.activity == ^post.activity and
-          entry.inserted_at >= ^cutoff
-    )
-    |> maybe_match_ip(post, fields)
-    |> maybe_match_browser(post, fields)
-    |> maybe_match_client(post, fields)
-    |> maybe_match_body(post, fields)
-    |> repo.aggregate(:count, :id)
-  end
-
-  defp maybe_match_ip(queryable, post, fields) do
-    if "ip" in fields do
-      case post.ip_subnet do
-        nil -> from(entry in queryable, where: false)
-        ip_subnet -> from(entry in queryable, where: entry.ip_subnet == ^ip_subnet)
       end
     else
-      queryable
+      _ -> {:error, :antispam}
     end
   end
 
-  defp maybe_match_body(queryable, post, fields) do
-    if "body" in fields do
-      case post.body_hash do
-        nil -> from(entry in queryable, where: false)
-        body_hash -> from(entry in queryable, where: entry.body_hash == ^body_hash)
-      end
-    else
-      queryable
-    end
+  defp note(%{"add_note" => true}, %{activity: "post", ip_subnet: ip} = post, repo)
+       when is_binary(ip) do
+    with {:ok, _} <-
+           Eirinchan.Moderation.add_ip_note(
+             ip,
+             %{body: "Autoban message: " <> post.body, board_id: post.board_id},
+             repo: repo
+           ),
+         do: :ok
   end
 
-  defp maybe_match_browser(queryable, post, fields) do
-    if "browser" in fields do
-      case post.browser_ref do
-        nil -> from(entry in queryable, where: false)
-        browser_ref -> from(entry in queryable, where: entry.browser_ref == ^browser_ref)
-      end
-    else
-      queryable
-    end
+  defp note(_, _, _), do: :ok
+
+  defp ban(%{"action" => "ban"} = rule, %{activity: "post"} = post, repo, now) do
+    expires =
+      if rule["expires"] not in [false, nil, 0], do: DateTime.add(now, rule["expires"], :second)
+
+    attrs = %{
+      board_id: unless(rule["all_boards"], do: post.board_id),
+      ip_subnet: post.ip_subnet,
+      reason: rule["reason"],
+      expires_at: expires
+    }
+
+    with {:ok, _} <- Eirinchan.Bans.create_ban(attrs, repo: repo), do: :ok
   end
 
-  defp maybe_match_client(queryable, post, fields) do
-    if "client" in fields do
-      case post.client_key do
-        nil -> from(entry in queryable, where: false)
-        client_key -> from(entry in queryable, where: entry.client_key == ^client_key)
-      end
-    else
-      queryable
-    end
-  end
+  defp ban(_, _, _, _), do: :ok
 
   defp thread_limit_exceeded?(_repo, _board, %{op?: false}, _config, _now), do: false
   defp thread_limit_exceeded?(_repo, _board, _post, %{max_threads_per_hour: 0}, _now), do: false
@@ -560,6 +531,12 @@ defmodule Eirinchan.Antispam do
       "toomanylinks" ->
         :toomanylinks
 
+      "toomanycites" ->
+        :toomanycites
+
+      "toomanycross" ->
+        :toomanycross
+
       "antispam" ->
         :antispam
 
@@ -567,42 +544,6 @@ defmodule Eirinchan.Antispam do
         :antispam
     end
   end
-
-  defp regex_match?(value, pattern) when is_binary(pattern) do
-    case Regex.compile(unwrap_regex(pattern), regex_options(pattern)) do
-      {:ok, regex} -> Regex.match?(regex, value || "")
-      _ -> false
-    end
-  end
-
-  defp regex_match?(_value, _pattern), do: false
-
-  defp unwrap_regex("/" <> rest) do
-    case String.split(rest, "/", parts: 2) do
-      [body, _flags] -> body
-      _ -> rest
-    end
-  end
-
-  defp unwrap_regex(pattern), do: pattern
-
-  defp regex_options("/" <> rest) do
-    case String.split(rest, "/", parts: 2) do
-      [_body, flags] ->
-        Enum.reduce(String.graphemes(flags), "", fn
-          "i", acc -> acc <> "i"
-          "m", acc -> acc <> "m"
-          "s", acc -> acc <> "s"
-          "u", acc -> acc <> "u"
-          _, acc -> acc
-        end)
-
-      _ ->
-        ""
-    end
-  end
-
-  defp regex_options(_pattern), do: ""
 
   defp truthy?(value) when is_boolean(value), do: value
   defp truthy?(1), do: true
@@ -618,7 +559,10 @@ defmodule Eirinchan.Antispam do
 
     is_binary(flags) and
       Regex.match?(~r/\A[\s,]*country(?:[\s,]+country)*[\s,]*\z/iu, flags) and
-      Enum.all?(String.split(body), &Regex.match?(~r/\A(?:(?:https?|ftp|irc):\/\/|www\.)[^\s<>"\x27]+\z/iu, &1))
+      Enum.all?(
+        String.split(body),
+        &Regex.match?(~r/\A(?:(?:https?|ftp|irc):\/\/|www\.)[^\s<>"\x27]+\z/iu, &1)
+      )
   end
 
   defp country_url_only?(_, _, _), do: false
@@ -747,9 +691,6 @@ defmodule Eirinchan.Antispam do
 
     %{ip_subnet: ip_subnet, browser_ref: browser_ref, client_key: client_key}
   end
-
-  defp non_negative_integer(value, _default) when is_integer(value) and value >= 0, do: value
-  defp non_negative_integer(_value, default), do: default
 
   defp record_browser_signal(post, reason, config, repo) do
     BrowserAbuse.record(post, reason,

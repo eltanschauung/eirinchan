@@ -165,6 +165,7 @@ defmodule Eirinchan.Runtime.Config do
     auto_maintenance: true,
     maintenance_interval_seconds: 60 * 60 * 12,
     antispam_retention_seconds: 60 * 60 * 48,
+    simple_spam: nil,
     antispam_question: false,
     antispam_question_answer: nil,
     browser_abuse_challenge_seconds: 60 * 60,
@@ -183,6 +184,18 @@ defmodule Eirinchan.Runtime.Config do
     flood_client_count: 1,
     flood_global_window: 60,
     flood_global_count: 300,
+    flood_cache: nil,
+    mod: %{bypass_filters: 99, flood: nil, postunoriginal: 30},
+    tesseract_ocr: false,
+    tesseract_params: "",
+    tesseract_preprocess_command: "convert -monochrome %s -",
+    robot_enable: false,
+    robot_strip_repeating: true,
+    robot_mute: true,
+    robot_mute_hour: 336,
+    robot_mute_multiplier: 2,
+    robot_mute_descritpion: "You have been muted for unoriginal content.",
+    guard_filters: nil,
     filters: nil,
     max_threads_per_hour: 0,
     duplicate_post_window_minutes: 60,
@@ -276,6 +289,7 @@ defmodule Eirinchan.Runtime.Config do
     button_newtopic: "New Thread",
     button_reply: "Reply",
     allowed_tags: false,
+    proxy_check: false,
     proxy_save: false,
     enable_embedding: true,
     embed_width: 300,
@@ -319,6 +333,8 @@ defmodule Eirinchan.Runtime.Config do
     multiple_flags: false,
     default_user_flag: "country",
     user_flags: %{},
+    image_reject_repost: nil,
+    image_reject_repost_in_thread: nil,
     duplicate_file_mode: false,
     reject_sample_filenames: false,
     max_filesize: 10 * 1024 * 1024,
@@ -380,6 +396,16 @@ defmodule Eirinchan.Runtime.Config do
     captcha: %{
       enabled: false,
       provider: "native",
+      dynamic: false,
+      sitekey: nil,
+      recaptcha: %{sitekey: nil, secret: nil},
+      hcaptcha: %{sitekey: nil, secret: nil},
+      native: %{
+        provider_get: nil,
+        provider_check: nil,
+        extra: "abcdefghijklmnopqrstuvwxyz",
+        new_thread_capt: false
+      },
       expected_response: nil,
       verify_url: nil,
       secret: nil,
@@ -438,6 +464,11 @@ defmodule Eirinchan.Runtime.Config do
       toomanylines: "Your post contains too many lines!",
       invalid_flag: "Invalid flag selection.",
       antispam: "Spam filter triggered.",
+      flood: nil,
+      simple_spam: nil,
+      unoriginal: "Unoriginal content.",
+      muted: "You have been muted for %d seconds.",
+      youaremuted: "You are muted for another %d seconds.",
       too_many_threads:
         "The hourly thread limit has been reached. Please post in an existing thread.",
       dnsbl: "Your IP address is listed in %s.",
@@ -665,6 +696,7 @@ defmodule Eirinchan.Runtime.Config do
     |> Map.put_new(:noticeboard_page, 50)
     |> Map.put_new(:noticeboard_dashboard, 5)
     |> Map.put_new(:ban_list_page_size, 50)
+    |> normalize_spam_options()
     |> ensure_default_filters()
     |> Map.put_new(:post_url, path_join(config.root, config.file_post))
     |> ensure_geoip_defaults()
@@ -796,63 +828,37 @@ defmodule Eirinchan.Runtime.Config do
     end
   end
 
+  defp normalize_spam_options(config) do
+    config =
+      case config.simple_spam do
+        %{question: question, answer: answer} when is_binary(question) ->
+          %{config | antispam_question: question, antispam_question_answer: answer}
+
+        false ->
+          %{config | antispam_question: false, antispam_question_answer: nil}
+
+        _ ->
+          config
+      end
+
+    mode =
+      cond do
+        config.image_reject_repost == true -> "global"
+        config.image_reject_repost_in_thread == true -> "thread"
+        config.image_reject_repost == false -> false
+        true -> config.duplicate_file_mode
+      end
+
+    %{config | duplicate_file_mode: mode}
+  end
+
   defp ensure_default_filters(%{filters: nil} = config) do
     Map.put(config, :filters, default_filters(config))
   end
 
   defp ensure_default_filters(config), do: config
 
-  defp default_filters(config) do
-    [
-      %{
-        condition: %{
-          "flood-match" => ["ip"],
-          "flood-time" => config.flood_time,
-          "flood-count" => config.flood_ip_count
-        },
-        action: "reject",
-        reason: "antispam",
-        message: config.error.antispam
-      },
-      %{
-        condition: %{
-          "flood-match" => ["ip", "body"],
-          "flood-time" => config.flood_time_ip,
-          "!body" => "/^$/"
-        },
-        action: "reject",
-        reason: "antispam",
-        message: config.error.antispam
-      },
-      %{
-        condition: %{
-          "flood-match" => ["body"],
-          "flood-time" => config.flood_time_same
-        },
-        action: "reject",
-        reason: "antispam",
-        message: config.error.antispam
-      },
-      %{
-        condition: %{"custom" => "check_thread_limit"},
-        action: "reject",
-        reason: "too_many_threads",
-        message: config.error.too_many_threads
-      }
-    ]
-    |> Enum.reject(fn filter ->
-      condition = filter[:condition] || filter["condition"] || %{}
-      custom = Map.get(condition, "custom", Map.get(condition, :custom))
-
-      cond do
-        custom == "check_thread_limit" ->
-          config.max_threads_per_hour in [nil, 0]
-
-        true ->
-          Map.get(condition, "flood-time", Map.get(condition, :flood_time)) in [nil, 0]
-      end
-    end)
-  end
+  defp default_filters(config), do: Eirinchan.Antispam.Policy.defaults(config)
 
   defp default_geoip2_database_path do
     Application.get_env(:eirinchan, :geoip2_database_path)
@@ -904,7 +910,29 @@ defmodule Eirinchan.Runtime.Config do
     Map.new(value, fn {name, label} -> {to_string(name), label} end)
   end
 
-  defp normalize_override_value(key, value) when is_map(value) do
+  defp normalize_override_value(:captcha, value) when is_map(value) do
+    normalized = normalize_map(:captcha, value)
+
+    case normalized do
+      %{provider: false} ->
+        Map.put(normalized, :enabled, false)
+
+      %{provider: provider} when provider in ["native", "recaptcha", "hcaptcha"] ->
+        Map.put_new(normalized, :enabled, true)
+
+      _ ->
+        normalized
+    end
+  end
+
+  defp normalize_override_value(key, value) when is_map(value), do: normalize_map(key, value)
+
+  defp normalize_override_value(_key, value) when is_list(value),
+    do: Enum.map(value, &normalize_override_value(nil, &1))
+
+  defp normalize_override_value(_key, value), do: value
+
+  defp normalize_map(key, value) do
     nested_aliases = Map.get(@deprecated_nested_aliases, key, %{})
 
     value
@@ -927,11 +955,6 @@ defmodule Eirinchan.Runtime.Config do
         {nested_key, normalize_override_value(nested_key, nested_value)}
     end)
   end
-
-  defp normalize_override_value(_key, value) when is_list(value),
-    do: Enum.map(value, &normalize_override_value(nil, &1))
-
-  defp normalize_override_value(_key, value), do: value
 
   defp normalize_flags(config) do
     config =
@@ -978,7 +1001,37 @@ defmodule Eirinchan.Runtime.Config do
         end
       end)
 
+    captcha =
+      case captcha.provider do
+        "native" ->
+          if captcha.native.new_thread_capt, do: %{captcha | mode: "op"}, else: captcha
+
+        "recaptcha" ->
+          remote_provider(
+            captcha,
+            captcha.recaptcha,
+            "https://www.google.com/recaptcha/api/siteverify"
+          )
+
+        "hcaptcha" ->
+          remote_provider(captcha, captcha.hcaptcha, "https://api.hcaptcha.com/siteverify")
+
+        _ ->
+          captcha
+      end
+
     Map.put(config, :captcha, captcha)
+  end
+
+  defp remote_provider(captcha, provider, url) do
+    %{
+      captcha
+      | sitekey: provider.sitekey || captcha.sitekey,
+        secret: provider.secret || captcha.secret,
+        verify_url:
+          captcha.verify_url ||
+            if(provider.secret || provider.sitekey || captcha.sitekey, do: url)
+    }
   end
 
   defp normalize_default_user_flag(default_user_flag, true) do

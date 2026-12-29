@@ -33,12 +33,22 @@ defmodule Eirinchan.Posts.Text do
     Enum.reduce(filters, body, fn filter, text ->
       case rule(filter) do
         {pattern, replacement, regex?} when is_binary(pattern) and is_binary(replacement) ->
-          regex =
-            if regex? in [true, "true", "1", 1, "yes", "on"],
-              do: Regex.compile!(pattern, "u"),
-              else: Regex.compile!(Regex.escape(pattern), "iu")
+          if regex? in [true, "true", "1", 1, "yes", "on"] do
+            case Eirinchan.Antispam.Filter.compile(pattern) do
+              {:ok, regex} ->
+                replacement =
+                  Regex.replace(~r/\$(\d+)/, replacement, fn _, n -> "\\g{" <> n <> "}" end)
 
-          Regex.replace(regex, text, replacement)
+                Regex.replace(regex, text, replacement)
+
+              _ ->
+                text
+            end
+          else
+            Regex.replace(Regex.compile!(Regex.escape(pattern), "iu"), text, fn _ ->
+              replacement
+            end)
+          end
 
         _ ->
           text

@@ -23,6 +23,12 @@ defmodule Eirinchan.Boards.BoardRecord do
     |> validate_format(:uri, ~r/\A[a-zA-Z0-9_]+\z/)
     |> validate_length(:uri, min: 1, max: 32)
     |> validate_length(:title, min: 1, max: 255)
+    |> validate_change(:config_overrides, fn field, overrides ->
+      case Eirinchan.Antispam.Filter.validate(Config.normalize_override_keys(overrides)) do
+        :ok -> []
+        _ -> [{field, "contains an invalid spam filter"}]
+      end
+    end)
     |> unique_constraint(:uri)
   end
 

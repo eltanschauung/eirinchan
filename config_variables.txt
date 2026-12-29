@@ -4,6 +4,8 @@ Use nested JSON objects for dotted paths. For example, queue.max_attempts
 means {"queue": {"max_attempts": 3}}. Maps with custom keys are listed by name.
 The runtime always disables upload_by_url_enabled, even when set to true.
 
+See "Anti-spam configuration" at the end for rule syntax and examples.
+
 Canonical keys
 - media_processing_concurrency
 - external_command_max_output_bytes
@@ -104,6 +106,7 @@ Canonical keys
 - auto_maintenance
 - maintenance_interval_seconds
 - antispam_retention_seconds
+- simple_spam
 - antispam_question
 - antispam_question_answer
 - browser_abuse_challenge_seconds
@@ -122,6 +125,20 @@ Canonical keys
 - flood_client_count
 - flood_global_window
 - flood_global_count
+- flood_cache
+- mod.bypass_filters
+- mod.flood
+- mod.postunoriginal
+- tesseract_ocr
+- tesseract_params
+- tesseract_preprocess_command
+- robot_enable
+- robot_strip_repeating
+- robot_mute
+- robot_mute_hour
+- robot_mute_multiplier
+- robot_mute_descritpion
+- guard_filters
 - filters
 - max_threads_per_hour
 - duplicate_post_window_minutes
@@ -213,6 +230,7 @@ Canonical keys
 - button_newtopic
 - button_reply
 - allowed_tags
+- proxy_check
 - proxy_save
 - enable_embedding
 - embed_width
@@ -244,6 +262,8 @@ Canonical keys
 - multiple_flags
 - default_user_flag
 - user_flags
+- image_reject_repost
+- image_reject_repost_in_thread
 - duplicate_file_mode
 - reject_sample_filenames
 - max_filesize
@@ -274,6 +294,16 @@ Canonical keys
 - webm.ffprobe_path
 - captcha.enabled
 - captcha.provider
+- captcha.dynamic
+- captcha.sitekey
+- captcha.recaptcha.sitekey
+- captcha.recaptcha.secret
+- captcha.hcaptcha.sitekey
+- captcha.hcaptcha.secret
+- captcha.native.provider_get
+- captcha.native.provider_check
+- captcha.native.extra
+- captcha.native.new_thread_capt
 - captcha.expected_response
 - captcha.verify_url
 - captcha.secret
@@ -327,6 +357,11 @@ Canonical keys
 - error.toomanylines
 - error.invalid_flag
 - error.antispam
+- error.flood
+- error.simple_spam
+- error.unoriginal
+- error.muted
+- error.youaremuted
 - error.too_many_threads
 - error.dnsbl
 - error.toomanylinks
@@ -495,3 +530,128 @@ Deprecated alias keys also accepted
 - captcha.captchaVerifyUrl
 - captcha.captchaSecret
 - captcha.captchaHttpTimeoutMs
+
+Anti-spam configuration
+=======================
+
+Administrators can inspect the effective posting rules, in order, at
+/manage/config/browser#antispam. Check /manage/boards/<uri>/config/browser#antispam
+for the result after board overrides. The JSON editor holds overrides only.
+Save a change to recalculate the view. Keep credentials and matching passwords
+private. The view hides password matches and omits provider secrets.
+
+Use JSON objects for Vichan associative arrays and lists for ordered rules.
+Keep existing settings when editing. Never paste an example over the whole file.
+
+Generated rules
+---------------
+
+Omitting filters (or setting it to null) generates IP, same-IP-and-body,
+same-body and hourly thread rules. flood_time is in seconds. flood_ip_count
+is the number of previous posts required for the IP rule (use 1 for a minimum
+interval). flood_time_ip ignores empty comments. flood_time_same matches across
+addresses. max_threads_per_hour counts new threads on the board. Zero disables
+the corresponding limit. Eirinchan keeps its existing defaults.
+
+Omitting guard_filters generates the country-only URL check, link and citation
+limits, and browser, client and global rates. Both groups use the same engine.
+An explicit array replaces just its group, including [] to remove it. Explicit
+guard_filters run first. To supply the entire ordered list yourself, set
+guard_filters to [] and put every desired rule in filters. Board lists replace
+the corresponding instance lists. To add a rule without losing existing limits,
+copy the desired rules from the view first and restore any redacted values.
+Copied thresholds are fixed until edited. Removing the override restores generation.
+
+Example of a complete filters override with a minimum interval and a reply rule
+
+{
+  "filters": [
+    {
+      "condition": {"flood-match": ["ip"], "flood-time": 10},
+      "action": "reject", "message": "Please wait between posts."
+    },
+    {
+      "condition": {"OP": false, "name": "/^surgeon$/i", "body": "/regards,\\s+(the )?surgeon$/i"},
+      "action": "reject", "message": "Spam filter triggered."
+    }
+  ]
+}
+
+Conditions and actions
+----------------------
+
+All conditions in one object must match. Keys are case insensitive. Prefix
+a key with ! to negate it. The first rejecting rule stops evaluation.
+
+- name, email, subject, body, ip, filename, extension and unshorten take
+  delimited PCRE patterns such as /example/i or #a/b#iu. Escape backslashes
+  for JSON. Body is normalized text before markup. File conditions can match
+  any attached file. The extension is lowercase without the leading dot.
+- board (URI without slashes), trip, password and filehash are exact matches.
+  Use a lower-case MD5 hex digest of the original upload, or MD5 of the joined
+  hex digests in upload order for multiple files. Hashing is opt-in.
+- OP and has_file take booleans. OP means a new thread.
+- custom accepts check_thread_limit, country_url_only, max_links, max_cites
+  and max_cross. They use the corresponding scalar settings, including
+  block_country_url_only and markup_urls. PHP callbacks cannot run in JSON.
+- flood-match combines ip, body, file, board, isreply, browser and client.
+  Omit board for cross-board matching. [] counts the whole activity.
+  flood-time sets the lookback in seconds. flood-count defaults to 1.
+  Upload attempts count before media processing. Text posts count on commit.
+  Public actions keep separate counters. File and reply fields are available
+  for new entries only. File history starts when a file-based rule is enabled.
+- flood_cache sets flood history retention in seconds. -1 uses the longest
+  effective flood-time at cleanup. Set an explicit value long enough for all
+  boards when they have different windows. The existing retention setting
+  applies when flood_cache is omitted. Other activity history is independent.
+- action "reject" accepts a plain-text message. "ban" requires a reason,
+  targets the posting IP and defaults to this board. expires is seconds or
+  false for permanent. all_boards defaults to false. reject defaults to true.
+  Setting reject to false permits later checks to run. add_note records the
+  submitted body in a moderation note, including on rejection. Use add_note
+  alone without an action for a note-only rule. Use it only if retaining
+  rejected content is intended. Bans and notes apply to posts only.
+- mod.bypass_filters and mod.postunoriginal accept janitor (10), mod (20),
+  admin (30) or disabled (99). mod.flood is an optional filter bypass alias.
+  Board authorization still applies.
+
+Other checks
+------------
+
+- simple_spam accepts false or {"question":"What is two plus two?","answer":"four"}.
+  The case-insensitive check applies to new threads. Existing antispam_question
+  and antispam_question_answer work when simple_spam is omitted.
+- captcha.provider accepts false, "native", "recaptcha" or "hcaptcha".
+  The existing enabled, mode, expected_response, challenge and verify_url
+  still work. For hosted widgets supply sitekey and secret inside the matching
+  provider object. dynamic can restrict hosted checks to one client IP.
+  Native Vichan challenges require a running provider_get and provider_check
+  service implementing the Vichan challenge and verification protocol.
+  Set extra to the character set and new_thread_capt to true for threads only.
+- dnsbl accepts hostnames or [domain, code or list of codes, display name].
+  The name is optional. dnsbl_exceptions skips listed addresses. use_dnsbl,
+  board_locked, anti_bump_flood and proxy_save retain their existing roles.
+  proxy_check additionally checks addresses from the trusted proxy chain
+  against bans. Only enable it with a sanitized forwarding chain.
+- robot_enable activates the unoriginal-content check. It stores normalized
+  text digests across boards. robot_strip_repeating collapses repeated letters.
+  robot_mute enables escalating mutes using robot_mute_multiplier raised to
+  the number of mutes within robot_mute_hour hours. error.unoriginal,
+  error.muted and error.youaremuted control messages. The historical spelling
+  robot_mute_descritpion is accepted for compatibility.
+- wordfilters accepts [search, replacement] and ["/pattern/i", replacement, true].
+  image_reject_repost maps to global duplicate checking. With it off,
+  image_reject_repost_in_thread enables thread-only checking.
+- unshorten opts into outbound HEAD requests. Only the first five URLs are
+  considered, with up to three redirects over public IPv4 on ports 80 and 443.
+  Each connection uses a checked address. This can disclose the server's
+  network address to posted sites. Leave disabled unless needed.
+- tesseract_ocr enables best-effort body matching on text extracted from staged
+  images. It needs Tesseract and ImageMagick. tesseract_params accepts -l,
+  --psm, --oem and --dpi. The standard "convert -monochrome %s -" preprocessing
+  is implemented without a shell. Use false or "" to skip preprocessing.
+  Extracted text is never added to the published comment.
+
+Reference implementation
+https://github.com/vichan-devel/vichan/blob/c25badb4723949bd181863bf0b800461e94fc6eb/inc/config.php
+https://github.com/vichan-devel/vichan/blob/c25badb4723949bd181863bf0b800461e94fc6eb/inc/filters.php

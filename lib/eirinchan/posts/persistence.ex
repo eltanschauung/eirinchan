@@ -175,7 +175,7 @@ defmodule Eirinchan.Posts.Persistence do
   defp text_post_admission(board, attrs, request, repo, config, false) do
     # Duplicate and board locks are already held; upload admission only holds
     # this lock through its short check/insert transaction, never media work.
-    Antispam.check_post(board, attrs, request, config, repo: repo, lock_for: :text)
+    Antispam.check_post(board, attrs, request, config, repo: repo, lock_for: :text, prepared: true)
   end
 
   defp insert_post(board, thread, attrs, repo, config, now) do

@@ -113,39 +113,10 @@
         <textarea name="body" id="body" rows="5" cols="35" data-post-body></textarea>
       </td>
     </tr>
-    <tr
-      :if={
-        captcha_enabled?(@config, @browser_challenge_required?) &&
-          @config.captcha.provider == "native"
-      }
-      class="captcha"
-    >
-      <th>Verification</th>
-      <td>
-        <label data-captcha-lazy>
-          <span>{@config.captcha.challenge || "Captcha"}</span>
-          <input type="text" name="captcha" placeholder="Captcha" />
-        </label>
-      </td>
-    </tr>
-    <tr :if={
-      captcha_enabled?(@config, @browser_challenge_required?) &&
-        @config.captcha.provider == "recaptcha"
-    }>
-      <th>Verification</th>
-      <td>
-        <input type="text" name="g-recaptcha-response" placeholder="reCAPTCHA" data-captcha-lazy />
-      </td>
-    </tr>
-    <tr :if={
-      captcha_enabled?(@config, @browser_challenge_required?) &&
-        @config.captcha.provider == "hcaptcha"
-    }>
-      <th>Verification</th>
-      <td>
-        <input type="text" name="h-captcha-response" placeholder="hCaptcha" data-captcha-lazy />
-      </td>
-    </tr>
+    <EirinchanWeb.CaptchaField.row
+      :if={captcha_enabled?(@config, @browser_challenge_required?)}
+      captcha={@config.captcha}
+    />
     <tr :if={@config.user_flag}>
       <th>Flags</th>
       <td>

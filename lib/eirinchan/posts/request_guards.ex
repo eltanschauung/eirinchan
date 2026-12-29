@@ -88,8 +88,7 @@ defmodule Eirinchan.Posts.RequestGuards do
       seconds =
         if Keyword.has_key?(opts, :grant),
           do: AccessList.grant_age_seconds(Keyword.get(opts, :grant), repo),
-          else:
-            AccessList.request_age(request, repo)
+          else: AccessList.request_age(request, repo)
 
       if is_integer(seconds) and seconds >= hours * 3600, do: :ok, else: {:error, :ipaccess_time}
     else
@@ -172,7 +171,7 @@ defmodule Eirinchan.Posts.RequestGuards do
       :ok
     else
       answer =
-        attrs["antispam_answer"]
+        (attrs["antispam_answer"] || attrs["simple_spam"])
         |> to_string()
         |> String.trim()
         |> String.downcase()
@@ -183,7 +182,16 @@ defmodule Eirinchan.Posts.RequestGuards do
         |> String.trim()
         |> String.downcase()
 
-      if answer != "" and answer == expected, do: :ok, else: {:error, :antispam}
+      cond do
+        answer != "" and answer == expected ->
+          :ok
+
+        is_binary(config.error.simple_spam) ->
+          {:error, {:filter_rejected, config.error.simple_spam}}
+
+        true ->
+          {:error, :antispam}
+      end
     end
   end
 
@@ -198,19 +206,28 @@ defmodule Eirinchan.Posts.RequestGuards do
     end
   end
 
-  def validate_ban(_attrs, request, board, _config) do
+  def validate_ban(_attrs, request, board, config) do
     if moderator_board_access?(request, board) do
       :ok
     else
-      if Bans.active_ban_for_request(board, request[:remote_ip] || request["remote_ip"],
-           Eirinchan.BanCookie.match_options(request)
-         ) do
-        {:error, :banned}
-      else
-        :ok
-      end
+      ips = [request[:remote_ip] || request["remote_ip"] | proxy_ips(config, request)]
+      opts = Eirinchan.BanCookie.match_options(request)
+
+      if Enum.any?(ips, &Bans.active_ban_for_request(board, &1, opts)),
+        do: {:error, :banned},
+        else: :ok
     end
   end
+
+  defp proxy_ips(%{proxy_check: true}, request) do
+    for candidate <-
+          String.split(request[:forwarded_for] || request["forwarded_for"] || "", ",", parts: 17)
+          |> Enum.take(16),
+        {:ok, ip} <- [Eirinchan.IpMatching.parse_ip(candidate)],
+        do: ip
+  end
+
+  defp proxy_ips(_, _), do: []
 
   def captcha_required?(config, op?) do
     captcha = Map.get(config, :captcha, %{})
@@ -225,7 +242,8 @@ defmodule Eirinchan.Posts.RequestGuards do
   end
 
   def captcha_required_for_request?(config, op?, request, opts \\ []) do
-    captcha_required?(config, op?) or BrowserAbuse.challenge_required?(request, config, opts)
+    (captcha_required?(config, op?) and Captcha.applies?(config.captcha, request)) or
+      BrowserAbuse.challenge_required?(request, config, opts)
   end
 
   defp valid_post_button?(value, configured, aliases) when is_binary(value) do
