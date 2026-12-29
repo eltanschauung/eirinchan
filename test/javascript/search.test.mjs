@@ -8,11 +8,12 @@ import {JSDOM} from "jsdom";
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const source = await readFile(path.join(projectRoot, "assets/js/search.js"), "utf8");
 
-function searchWindow(html = '<form id="advanced-search"></form>') {
+function searchWindow(html = '<form id="advanced-search"></form>', history) {
   const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, {
     runScripts: "outside-only",
     url: "https://example.test/search.php"
   });
+  if (history) dom.window.localStorage.setItem("search-test", JSON.stringify(history));
   dom.window.eval(source);
   return dom.window;
 }
@@ -42,15 +43,13 @@ test("search history renders only same-origin search URLs", () => {
   const window = searchWindow(`
     <form id="advanced-search" data-search-history-key="search-test"></form>
     <ol id="search-history-list"></ol>
-  `);
-
-  window.localStorage.setItem("search-test", JSON.stringify([
+  `, [
     {url: "javascript:alert(1)", label: "unsafe scheme"},
     {url: "https://attacker.test/search.php", label: "external"},
     {url: "/feedback", label: "wrong path"},
     null,
     {url: "/search.php?text=tea", label: "valid"}
-  ]));
+  ]);
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
 
   const links = [...window.document.querySelectorAll("#search-history-list a")];

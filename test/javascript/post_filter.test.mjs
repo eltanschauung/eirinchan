@@ -102,8 +102,7 @@ async function filterWindow({storedState, posts} = {}) {
   window.eval(hideThreadsSource);
   window.eval(postMenuSource);
   window.eval(postFilterSource);
-  window.document.dispatchEvent(new window.Event("DOMContentLoaded", {bubbles: true}));
-  await new Promise((resolve) => window.setTimeout(resolve, 0));
+  await new Promise((resolve) => window.jQuery(() => resolve()));
   return window;
 }
 

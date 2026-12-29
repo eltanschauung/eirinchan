@@ -13,7 +13,7 @@
     "test": "node --test test/javascript/*.test.mjs"
   },
   "devDependencies": {
-    "jsdom": "30.1.3",
-    "terser": "5.51.2"
+    "jsdom": "31.3.0",
+    "terser": "5.51.4"
   }
 }
