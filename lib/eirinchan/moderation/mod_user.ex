@@ -9,12 +9,13 @@ defmodule Eirinchan.Moderation.ModUser do
 
   schema "mod_users" do
     field :username, :string
-    field :password_hash, :string
-    field :password_salt, :string
+    field :password_hash, :string, redact: true
+    field :password_salt, :string, redact: true
     field :role, :string, default: "admin"
     field :all_boards, :boolean, default: false
     field :last_login_at, :utc_datetime_usec
-    field :password, :string, virtual: true
+    field :session_version, :integer, default: 0
+    field :password, :string, virtual: true, redact: true
 
     has_many :board_accesses, ModBoardAccess
 
@@ -39,9 +40,17 @@ defmodule Eirinchan.Moderation.ModUser do
     |> unique_constraint(:username)
   end
 
-  def login_changeset(user, attrs) do
-    user
-    |> cast(attrs, [:last_login_at])
+  # Advance the session and commit any legacy password upgrade in one conditional
+  # write. A concurrent password reset must win over a stale authentication.
+  def login_changeset(user, password) do
+    changeset =
+      if password_needs_rehash?(user),
+        do: upgrade_password_changeset(user, password),
+        else: change(user)
+
+    changeset
+    |> put_change(:last_login_at, DateTime.utc_now())
+    |> optimistic_lock(:session_version)
   end
 
   def update_changeset(user, attrs), do: update_changeset(user, attrs, Config.default_config())
@@ -58,6 +67,7 @@ defmodule Eirinchan.Moderation.ModUser do
     |> validate_length(:password, min: limits.password_min, max: limits.password_max)
     |> validate_inclusion(:role, ["admin", "mod", "janitor"])
     |> put_password_fields()
+    |> optimistic_lock(:session_version)
     |> unique_constraint(:username)
   end
 

@@ -54,6 +54,66 @@ defmodule EirinchanWeb.ManageSessionControllerTest do
     assert %{"error" => "unauthorized"} = json_response(unauthorized_conn, 401)
   end
 
+  test "both logout routes invalidate the server session, including a previously issued cookie",
+       %{conn: conn} do
+    for route <- ["/manage/logout", "/manage/logout/browser"] do
+      moderator = moderator_fixture()
+      original = login_moderator(conn, moderator)
+      logout = delete(original, route)
+      assert logout.status in [200, 302]
+
+      denied = original |> put_req_header("accept", "application/json") |> get("/manage/session")
+      assert json_response(denied, 401)["error"] == "unauthorized"
+    end
+  end
+
+  test "logout cannot revoke a newer session and stale account edits fail", %{conn: conn} do
+    user = moderator_fixture(%{password: "test-only password"})
+    assert {:ok, current} = Eirinchan.Moderation.authenticate(user.username, "test-only password")
+    :ok = Eirinchan.Moderation.revoke_session(user)
+
+    assert {:error, %Ecto.Changeset{}} =
+             Eirinchan.Moderation.update_user(user, %{role: "janitor"})
+
+    assert conn |> login_moderator(current) |> get("/manage/session") |> json_response(200)
+  end
+
+  test "malformed login fields and non-body credentials cannot start a session", %{conn: conn} do
+    for params <- [
+          %{},
+          %{"username" => %{}, "password" => "test"},
+          %{"username" => "example", "password" => []}
+        ] do
+      denied =
+        conn |> put_req_header("accept", "application/json") |> post("/manage/login", params)
+
+      assert json_response(denied, 401)["error"] == "invalid_credentials"
+      refute get_session(denied, :moderator_user_id)
+    end
+
+    assert {"", ""} ==
+             EirinchanWeb.ManageSecurity.credentials(%{
+               body_params: %{},
+               query_params: %{"username" => "example", "password" => "example"}
+             })
+  end
+
+  test "invalid time ordering and a missing action secret fail closed", %{conn: conn} do
+    user = moderator_fixture()
+    authenticated = login_moderator(conn, user)
+
+    for invalid <- [
+          delete_session(authenticated, :secure_manage_token),
+          put_session(
+            authenticated,
+            :moderator_session_last_seen_at,
+            System.system_time(:second) + 500
+          )
+        ] do
+      assert invalid |> get("/manage/session") |> json_response(401)
+    end
+  end
+
   test "login rejects while all configured attempts are in flight", %{conn: conn} do
     moderator = moderator_fixture(%{username: "admin", password: "correct horse battery staple"})
     config = %{mod_login_max_attempts: 5}
@@ -149,8 +209,6 @@ defmodule EirinchanWeb.ManageSessionControllerTest do
         "username" => moderator.username,
         "password" => "correct horse battery staple"
       })
-
-    Process.sleep(1100)
 
     _second_login =
       conn

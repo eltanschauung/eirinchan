@@ -33,10 +33,23 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
         last_seen_at = get_session(conn, :moderator_session_last_seen_at)
         moderator = Moderation.get_user(moderator_user_id)
 
-        if valid_session?(moderator, session_fingerprint, login_ip, remote_ip, issued_at, last_seen_at, config) do
+        if is_binary(session_token) and byte_size(session_token) == 32 and
+             valid_session?(
+               moderator,
+               session_fingerprint,
+               login_ip,
+               remote_ip,
+               issued_at,
+               last_seen_at,
+               config
+             ) do
           conn =
             if EirinchanWeb.ManageSecurity.refresh_session_activity?(last_seen_at) do
-              put_session(conn, :moderator_session_last_seen_at, EirinchanWeb.ManageSecurity.current_session_issued_at())
+              put_session(
+                conn,
+                :moderator_session_last_seen_at,
+                EirinchanWeb.ManageSecurity.current_session_issued_at()
+              )
             else
               conn
             end
@@ -53,9 +66,25 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
     end
   end
 
-  defp valid_session?(nil, _session_fingerprint, _login_ip, _remote_ip, _issued_at, _last_seen_at, _config), do: false
+  defp valid_session?(
+         nil,
+         _session_fingerprint,
+         _login_ip,
+         _remote_ip,
+         _issued_at,
+         _last_seen_at,
+         _config
+       ), do: false
 
-  defp valid_session?(moderator, session_fingerprint, login_ip, remote_ip, issued_at, last_seen_at, config) do
+  defp valid_session?(
+         moderator,
+         session_fingerprint,
+         login_ip,
+         remote_ip,
+         issued_at,
+         last_seen_at,
+         config
+       ) do
     expected_fingerprint = EirinchanWeb.ManageSecurity.session_fingerprint(moderator)
     current_ip = EirinchanWeb.ManageSecurity.ip_fingerprint(remote_ip)
 
