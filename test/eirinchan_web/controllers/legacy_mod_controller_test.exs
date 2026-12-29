@@ -64,6 +64,25 @@ defmodule EirinchanWeb.LegacyModControllerTest do
     assert updated.sticky
   end
 
+  test "speculative and cross-origin loads never execute a signed legacy action", %{conn: conn} do
+    board = board_fixture()
+    thread = thread_fixture(board)
+    admin = login_moderator(conn, moderator_fixture(%{role: "admin"}))
+    action = "#{board.uri}/delete/#{thread.id}"
+    url = "/mod.php?/#{action}/#{signed_token(admin, action)}"
+
+    for {key, value} <- [
+          {"sec-fetch-site", "same-site"},
+          {"sec-purpose", "prefetch;prerender"},
+          {"purpose", "prefetch"}
+        ] do
+      assert admin |> put_req_header(key, value) |> get(url) |> response(403)
+    end
+
+    assert admin |> head(url) |> response(405)
+    assert {:ok, _} = Posts.get_post(board, thread.id)
+  end
+
   test "legacy delete route removes posts for admins", %{conn: conn} do
     moderator = moderator_fixture(%{role: "admin"})
     board = board_fixture()

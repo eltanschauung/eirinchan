@@ -54,9 +54,16 @@ defmodule EirinchanWeb.Endpoint do
     json_decoder: Phoenix.json_library()
 
   plug Plug.MethodOverride
+  plug :reject_legacy_head
   plug Plug.Head
   plug Plug.Session, @session_options
   plug EirinchanWeb.Plugs.PublicDocumentCache
   plug EirinchanWeb.Plugs.IpAccessAuthRewrite
   plug EirinchanWeb.Router
+
+  # Plug.Head would dispatch HEAD as GET, including signed moderation links.
+  defp reject_legacy_head(%{method: "HEAD", path_info: ["mod.php"]} = conn, _opts),
+    do: conn |> Plug.Conn.send_resp(405, "") |> Plug.Conn.halt()
+
+  defp reject_legacy_head(conn, _opts), do: conn
 end
