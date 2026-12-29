@@ -21,6 +21,7 @@ defmodule Eirinchan.Uploads.PdfTest do
       assert File.read!(metadata.staged_path) == bytes
       icon = Application.app_dir(:eirinchan, "priv/static/static/pdf.png")
       assert File.read!(metadata.staged_thumb_path) == File.read!(icon)
+      assert {:ok, %{width: 200, height: 200}} = Uploads.Thumbnail.image_metadata(icon)
     after
       Uploads.cleanup_prepared(metadata)
     end

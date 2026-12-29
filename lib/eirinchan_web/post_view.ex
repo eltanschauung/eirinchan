@@ -656,7 +656,7 @@ defmodule EirinchanWeb.PostView do
     else
       dimensions =
         if bundled_pdf_icon?(file, config) do
-          side = min(max_width, max_height)
+          side = min(200, min(max_width, max_height))
           {side, side}
         else
           fit_dimensions(
@@ -911,7 +911,7 @@ defmodule EirinchanWeb.PostView do
 
   defp bundled_pdf_icon?(_, _), do: false
 
-  defp pdf_icon_path(config), do: String.trim_trailing(config.dir.static, "/") <> "/pdf.png"
+  defp pdf_icon_path(config), do: String.trim_trailing(config.dir.static, "/") <> "/pdf.png?v=200"
 
   def deleted_file?(file) do
     Map.get(file, :file_path) == @deleted_file_sentinel
