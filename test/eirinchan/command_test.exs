@@ -33,4 +33,22 @@ defmodule Eirinchan.CommandTest do
     assert {_message, 124} = Command.run("sh", ["-c", "sleep 5 & wait"], timeout: 25)
     assert System.monotonic_time(:millisecond) - started < 2_000
   end
+
+  test "helpers receive only explicit inputs and a minimal environment" do
+    assert {"ok", 0} =
+             Command.run(
+               "sh",
+               [
+                 "-c",
+                 ~S(read -r value && test "$value" = example && test -z "$MIX_HOME" && printf ok)
+               ],
+               stdin_line: "example"
+             )
+
+    assert {_, 125} =
+             Command.run("sh", ["-c", "read -r value && printf '%s' \"$value\""],
+               stdin_line: "example",
+               max_output_bytes: 3
+             )
+  end
 end

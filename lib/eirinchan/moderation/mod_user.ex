@@ -139,7 +139,7 @@ defmodule Eirinchan.Moderation.ModUser do
           ["--stdin", "--method=sha-512"] ++
             if(rounds != "", do: ["--rounds", rounds], else: []) ++ ["--salt", salt]
 
-        case run_mkpasswd(args, password) do
+        case Eirinchan.Command.verify_legacy_password(args, password) do
           {computed, 0} ->
             Plug.Crypto.secure_compare(String.trim(computed), stored_hash)
 
@@ -149,33 +149,6 @@ defmodule Eirinchan.Moderation.ModUser do
 
       _ ->
         false
-    end
-  end
-
-  defp run_mkpasswd(args, password) do
-    with executable when is_binary(executable) <- System.find_executable("mkpasswd"),
-         port <-
-           Port.open({:spawn_executable, executable}, [
-             :binary,
-             :exit_status,
-             :stderr_to_stdout,
-             args: args
-           ]),
-         true <- Port.command(port, password <> "\n") do
-      collect_port_output(port, "")
-    else
-      _error -> {"", 1}
-    end
-  end
-
-  defp collect_port_output(port, output) do
-    receive do
-      {^port, {:data, data}} -> collect_port_output(port, output <> data)
-      {^port, {:exit_status, status}} -> {output, status}
-    after
-      5_000 ->
-        Port.close(port)
-        {output, 1}
     end
   end
 
