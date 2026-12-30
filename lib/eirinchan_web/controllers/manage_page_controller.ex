@@ -476,7 +476,6 @@ defmodule EirinchanWeb.ManagePageController do
       conn
       |> put_resp_header("cache-control", "private, no-store")
       |> render(:config,
-        spam_policy: Eirinchan.Antispam.Policy.describe(Settings.effective_instance_config()),
         moderator: moderator,
         config_json:
           Settings.raw_instance_config_json() ||

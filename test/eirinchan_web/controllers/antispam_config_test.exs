@@ -21,11 +21,12 @@ defmodule EirinchanWeb.AntispamConfigTest do
     assert %{"error_code" => "antispam", "error" => "Not allowed"} = json_response(response, 422)
   end
 
-  test "only administrators see the policy alongside editable JSON", %{conn: conn} do
+  test "the instance editor omits the policy and rejects non-admin access", %{conn: conn} do
     admin = moderator_fixture(%{role: "admin"})
     page = conn |> login_moderator(admin) |> get("/manage/config/browser") |> html_response(200)
-    assert page =~ "id=\"antispam\""
-    assert page =~ "flood-match"
+    assert page =~ ~s(<label for="config_json">JSON</label>)
+    refute page =~ ~s(id="antispam")
+    refute page =~ "flood-match"
     mod = moderator_fixture(%{role: "mod"})
 
     denied =
@@ -35,6 +36,7 @@ defmodule EirinchanWeb.AntispamConfigTest do
       |> get("/manage/config/browser")
       |> html_response(403)
 
+    assert denied =~ "Administrator access required."
     refute denied =~ "flood-match"
   end
 
