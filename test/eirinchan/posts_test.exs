@@ -128,6 +128,17 @@ defmodule Eirinchan.PostsTest do
     path
   end
 
+  test "backlinks preserve visible source order and discard omitted replies" do
+    board = board_fixture()
+    op = thread_fixture(board)
+    [a, b, c] = for n <- 1..3, do: reply_fixture(board, op, %{body: ">>#{op.public_id} reply #{n}"})
+    expected = %{op.public_id => [a.public_id, c.public_id]}
+
+    assert Posts.backlinks_map_for_posts([op, c, a, a]) == expected
+    assert Posts.backlinks_map_for_posts([op.id, c.id, a.id]) == expected
+    assert Posts.backlinks_map_for_posts([a, b, c]) == %{}
+  end
+
   test "create_post creates an OP when no thread is supplied" do
     board = board_fixture()
 

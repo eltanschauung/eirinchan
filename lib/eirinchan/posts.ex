@@ -807,27 +807,22 @@ defmodule Eirinchan.Posts do
       public_ids_by_internal =
         Map.new(visible_posts, fn post -> {post.id, PublicIds.public_id(post)} end)
 
-      rows =
-        repo.all(
-          from cite in Cite,
-            where: cite.target_post_id in ^post_ids,
-            order_by: [asc: cite.post_id],
-            select: {cite.target_post_id, cite.post_id}
-        )
-
-      Enum.reduce(rows, %{}, fn {target_post_id, post_id}, acc ->
-        case {Map.get(public_ids_by_internal, target_post_id),
-              Map.get(public_ids_by_internal, post_id)} do
-          {target_public_id, post_public_id}
-          when is_integer(target_public_id) and is_integer(post_public_id) ->
-            Map.update(acc, target_public_id, [post_public_id], fn ids ->
-              if post_public_id in ids, do: ids, else: ids ++ [post_public_id]
-            end)
-
-          _ ->
-            acc
+      # Only visible replies can contribute backlinks. Read newest first
+      # so prepending each ID preserves chronological display in linear time.
+      from(cite in Cite,
+        where: cite.target_post_id in ^post_ids and cite.post_id in ^post_ids,
+        order_by: [desc: cite.post_id],
+        select: {cite.target_post_id, cite.post_id}
+      )
+      |> repo.all()
+      |> Enum.reduce(%{}, fn {target, source}, acc ->
+        with %{^target => target_id, ^source => source_id} <- public_ids_by_internal do
+          Map.update(acc, target_id, [source_id], &[source_id | &1])
+        else
+          _ -> acc
         end
       end)
+      |> Map.new(fn {target, sources} -> {target, Enum.uniq(sources)} end)
     end
   end
 
