@@ -333,6 +333,23 @@ defmodule Eirinchan.ThreadWatcher do
     end)
   end
 
+  # Polls usually have no cursor to move. Only enter the serialized write
+  # path for a potential advance; mark_seen revalidates after taking the lock.
+  def advance_if_watched(browser_identity, board_uri, thread_id, last_seen_post_id) do
+    ref = BrowserIdentity.reference(browser_identity)
+
+    pending =
+      from w in Watch,
+        where: w.browser_ref == ^ref and w.thread_id == ^thread_id,
+        where: is_nil(w.last_seen_post_id) or w.last_seen_post_id < ^last_seen_post_id
+
+    if Repo.exists?(pending) do
+      mark_seen(ref, board_uri, thread_id, last_seen_post_id)
+    else
+      :unchanged
+    end
+  end
+
   def mark_seen(browser_identity, board_uri, thread_id, last_seen_post_id)
       when is_binary(browser_identity) and is_binary(board_uri) and is_integer(thread_id) and
              is_integer(last_seen_post_id) do

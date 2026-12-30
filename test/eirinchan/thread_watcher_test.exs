@@ -9,6 +9,21 @@ defmodule Eirinchan.ThreadWatcherTest do
   alias Eirinchan.ThreadWatcher
   alias Eirinchan.ThreadWatcher.Watch
 
+  test "polls skip missing or up-to-date watches and advance dormant cursors without activation" do
+    board = board_fixture()
+    thread = thread_fixture(board)
+    reply = reply_fixture(board, thread)
+    token = "watch-poll-fixture"
+    poll = &ThreadWatcher.advance_if_watched(token, board.uri, thread.id, &1)
+
+    assert :unchanged = poll.(reply.id)
+    assert {:ok, _} = ThreadWatcher.watch_thread(token, board.uri, thread.id, %{activated: false})
+    assert {:ok, %{activated: false, last_seen_post_id: id}} = poll.(reply.id)
+    assert id == reply.id
+    assert :unchanged = poll.(reply.id)
+    assert :unchanged = poll.(thread.id)
+  end
+
   test "watch_thread upserts and watched_thread_ids batches" do
     board = board_fixture(%{uri: "watchbatch", title: "Watch Batch"})
     first_thread = thread_fixture(board, %{body: "First"})

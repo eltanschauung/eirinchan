@@ -266,7 +266,7 @@ defmodule EirinchanWeb.ThreadController do
           |> Enum.max_by(& &1.id, fn -> summary.thread end)
           |> Map.fetch!(:id)
 
-        ThreadWatcher.mark_seen(browser_ref, board.uri, summary.thread.id, last_seen_post_id)
+        ThreadWatcher.advance_if_watched(browser_ref, board.uri, summary.thread.id, last_seen_post_id)
 
       _ ->
         :ok
