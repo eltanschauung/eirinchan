@@ -12,6 +12,26 @@ defmodule EirinchanWeb.BoardControllerTest do
     |> hd()
   end
 
+  test "fragment toggles agree with the page and exclude dormant and other visitors' watches", %{conn: conn} do
+    board = board_fixture()
+    active = thread_fixture(board)
+    dormant = thread_fixture(board, %{body: "inactive"})
+    token = browser_token("watched-index")
+    {:ok, _} = Eirinchan.ThreadWatcher.watch_thread(token, board.uri, active.id)
+    {:ok, _} = Eirinchan.ThreadWatcher.watch_thread(token, board.uri, dormant.id, %{activated: false})
+    latest = reply_fixture(board, active)
+    owner = put_req_cookie(conn, "browser_token", token)
+    initial = get(owner, "/#{board.uri}")
+    url = "/#{board.uri}?fragment=1"
+    fragment = get(owner, url)
+    assert board_marker(initial) == board_marker(fragment)
+    assert fragment.resp_body =~ ~s(data-watched="true")
+    assert fragment.resp_body =~ ~s(data-watched="false")
+    refute get(conn, url).resp_body =~ ~s(data-watched="true")
+    assert {:ok, _} = Eirinchan.ThreadWatcher.mark_seen(token, board.uri, active.id, latest.id)
+    assert board_marker(get(owner, url)) == board_marker(initial)
+  end
+
   test "an owned index starts with the same private validator and markup as its first poll", %{
     conn: conn
   } do

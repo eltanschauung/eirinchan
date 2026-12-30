@@ -45,7 +45,14 @@ defmodule EirinchanWeb.ThreadController do
 
           backlinks_map = Posts.backlinks_map_for_posts([summary.thread | summary.replies])
           _ = maybe_mark_thread_seen(conn, board, summary)
-          watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn)
+          fragment? = PublicControllerHelpers.fragment_request?(conn.params)
+          fragment_md5? = PublicControllerHelpers.fragment_md5_request?(conn.params)
+
+          # Reply fragments contain no watch controls or sidebar totals.
+          watcher_snapshot =
+            if fragment? or fragment_md5?,
+              do: ThreadWatcher.empty_snapshot(),
+              else: PublicControllerHelpers.watcher_snapshot(conn)
 
           thread_watch =
             PublicControllerHelpers.thread_watch(
@@ -59,9 +66,6 @@ defmodule EirinchanWeb.ThreadController do
             watcher_unread_count: watcher_unread_count,
             watcher_you_count: watcher_you_count
           } = PublicControllerHelpers.watcher_metrics(watcher_snapshot)
-
-          fragment? = PublicControllerHelpers.fragment_request?(conn.params)
-          fragment_md5? = PublicControllerHelpers.fragment_md5_request?(conn.params)
 
           render_assigns =
             [
@@ -230,7 +234,6 @@ defmodule EirinchanWeb.ThreadController do
         :board,
         :summary,
         :backlinks_map,
-        :thread_watch,
         :config,
         :global_message_html,
         :page_num,

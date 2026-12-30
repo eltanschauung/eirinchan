@@ -80,6 +80,22 @@ defmodule Eirinchan.ThreadWatcher do
     |> MapSet.new()
   end
 
+  # Index and catalog fragments only render the watch toggle. Use the
+  # current OP board after moves and omit dormant automatic watches.
+  def visible_toggles(browser_identity, board_id, thread_ids) do
+    ref = BrowserIdentity.reference(browser_identity)
+
+    from(w in Watch,
+      join: t in Post,
+      on: t.id == w.thread_id,
+      where: w.browser_ref == ^ref and w.activated and w.thread_id in ^thread_ids,
+      where: t.board_id == ^board_id and is_nil(t.thread_id),
+      select: t.public_id
+    )
+    |> Repo.all()
+    |> Map.new(&{&1, %{watched: true}})
+  end
+
   def watch_state_for_board(browser_identity, board_uri)
       when is_binary(browser_identity) and is_binary(board_uri) do
     browser_identity
