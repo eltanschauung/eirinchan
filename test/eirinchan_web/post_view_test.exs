@@ -17,8 +17,8 @@ defmodule EirinchanWeb.PostViewTest do
       thumb_path: "/b/thumb/old.png"
     }
 
-    assert PostView.file_thumb_src(file, config) == "/static/pdf.png?v=a5faea34"
-    assert PostView.catalog_media_path(file, config) == "/static/pdf.png?v=a5faea34"
+    assert PostView.file_thumb_src(file, config) == "/static/pdf.png?v=b9106b30"
+    assert PostView.catalog_media_path(file, config) == "/static/pdf.png?v=b9106b30"
     assert PostView.thumb_dimensions(file, config) == {200, 200}
     assert PostView.thumb_dimensions(file, config, op?: true) == {200, 200}
 

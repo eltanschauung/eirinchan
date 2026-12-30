@@ -911,7 +911,7 @@ defmodule EirinchanWeb.PostView do
 
   defp bundled_pdf_icon?(_, _), do: false
 
-  defp pdf_icon_path(config), do: String.trim_trailing(config.dir.static, "/") <> "/pdf.png?v=a5faea34"
+  defp pdf_icon_path(config), do: String.trim_trailing(config.dir.static, "/") <> "/pdf.png?v=b9106b30"
 
   def deleted_file?(file) do
     Map.get(file, :file_path) == @deleted_file_sentinel
