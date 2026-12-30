@@ -276,7 +276,18 @@ Report vulnerabilities privately using [the security policy](SECURITY.md). See [
 
 JSON moderator clients must preserve cookies, fetch `/csrf-token` (using `Accept: */*`),
 and send its `csrf_token` as `x-csrf-token` on `/manage/login` and `/manage/logout`.
-Fetch a fresh token after login renews the session.
+Fetch a fresh token after login renews the session. Retain both the session
+cookie and the separate moderator proof cookie. Both are renewed at login.
+Upgrading from a single-cookie release requires moderators to sign in again.
+
+Keep `mod_lock_ip` enabled and configure trusted proxy addresses narrowly.
+The proof cookie protects against disclosure of the session cookie alone.
+A complete cookie jar or a compromised browser can still allow misuse.
+Sign in again from a clean browser to invalidate an earlier session.
+Use a separate browser profile for moderation. Saved user scripts and styles
+are suppressed on newly loaded board pages during a moderator session.
+Staff account creation, edits, deletion and role changes require the acting
+moderator's own password in the `current_password` form field.
 
 Media jobs are admitted globally, not queued without limit. Instance settings
 `media_processing_concurrency` (default 2, maximum 8),

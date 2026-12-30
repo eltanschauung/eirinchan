@@ -1,15 +1,36 @@
 defmodule EirinchanWeb.ManageSecurity do
   import Plug.Conn
+  alias Eirinchan.ManageLoginThrottle
   alias Eirinchan.Moderation
   alias Eirinchan.Moderation.ModUser
+
+  # The encrypted Plug session alone must not grant moderator access. Keep
+  # the companion secret out of session data, templates and API responses.
+  @production Application.compile_env(:eirinchan, :environment) == :prod
+  @proof_cookie if(@production, do: "__Host-eirinchan_mod_proof", else: "eirinchan_mod_proof")
+  @proof_options [http_only: true, secure: @production, same_site: "Lax", path: "/"]
+
+  def valid_browser_proof?(conn) do
+    with proof when is_binary(proof) and byte_size(proof) == 32 <-
+           conn.req_cookies[@proof_cookie],
+         digest when is_binary(digest) and byte_size(digest) == 32 <-
+           get_session(conn, :moderator_proof_digest) do
+      Plug.Crypto.secure_compare(digest, :crypto.hash(:sha256, proof))
+    else
+      _ -> false
+    end
+  end
 
   def establish_session(conn, user, remote_ip) do
     Plug.CSRFProtection.delete_csrf_token()
     issued_at = current_session_issued_at()
+    proof = generate_token()
 
     conn
     |> configure_session(renew: true)
     |> clear_session()
+    |> put_resp_cookie(@proof_cookie, proof, @proof_options)
+    |> put_session(:moderator_proof_digest, :crypto.hash(:sha256, proof))
     |> put_session(:moderator_user_id, user.id)
     |> put_session(:secure_manage_token, generate_token())
     |> put_session(:moderator_session_fingerprint, session_fingerprint(user))
@@ -21,7 +42,10 @@ defmodule EirinchanWeb.ManageSecurity do
   def end_session(conn) do
     if user = conn.assigns[:current_moderator], do: Moderation.revoke_session(user)
     Plug.CSRFProtection.delete_csrf_token()
-    conn |> clear_session() |> configure_session(drop: true)
+    conn
+    |> delete_resp_cookie(@proof_cookie, @proof_options)
+    |> clear_session()
+    |> configure_session(drop: true)
   end
 
   # Credentials must come from a parsed body. Bound work before normalization
@@ -33,6 +57,31 @@ defmodule EirinchanWeb.ManageSecurity do
   end
 
   def credentials(_), do: {"", ""}
+
+  def confirm_password(%{body_params: %{"current_password" => password}} = conn, actor)
+      when is_binary(password) and byte_size(password) in 1..65536 do
+    config = Eirinchan.Settings.current_instance_config()
+    ip = EirinchanWeb.RequestMeta.effective_remote_ip(conn)
+
+    case ManageLoginThrottle.acquire(actor.username, ip, config) do
+      {:ok, lease} ->
+        try do
+          if String.valid?(password) and ModUser.verify_password(actor, password) do
+            :ok
+          else
+            ManageLoginThrottle.record_failure(actor.username, ip, config)
+            :invalid
+          end
+        after
+          ManageLoginThrottle.release(lease)
+        end
+
+      {:error, _} ->
+        :limited
+    end
+  end
+
+  def confirm_password(_, _), do: :invalid
 
   def generate_token do
     :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)

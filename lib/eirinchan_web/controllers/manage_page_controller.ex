@@ -34,6 +34,35 @@ defmodule EirinchanWeb.ManagePageController do
 
   plug :assign_manage_shell
 
+  plug :confirm_account_change
+       when action in [
+              :create_user_browser,
+              :update_user_browser,
+              :promote_user_browser,
+              :demote_user_browser
+            ]
+
+  # Check the acting moderator, never the target account. Authorization
+  # and board permissions are still enforced independently by each action.
+  defp confirm_account_change(conn, _opts) do
+    case conn.assigns[:current_moderator] do
+      nil ->
+        conn |> redirect(to: ~p"/manage/login") |> halt()
+
+      actor ->
+        case ManageSecurity.confirm_password(conn, actor) do
+          :ok ->
+            conn
+
+          :invalid ->
+            conn |> put_status(403) |> text("Your current password is required or incorrect.") |> halt()
+
+          :limited ->
+            conn |> put_status(429) |> text("Too many attempts. Try again later.") |> halt()
+        end
+    end
+  end
+
   @ban_list_page_size_default 50
   @ban_list_page_size_max 500
 
@@ -982,8 +1011,7 @@ defmodule EirinchanWeb.ManagePageController do
 
             if moderator.id == user.id do
               conn
-              |> clear_session()
-              |> configure_session(drop: true)
+              |> ManageSecurity.end_session()
               |> put_flash(:info, "User deleted.")
               |> redirect(to: ~p"/manage/login")
             else

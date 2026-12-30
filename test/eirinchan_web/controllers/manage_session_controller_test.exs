@@ -54,6 +54,58 @@ defmodule EirinchanWeb.ManageSessionControllerTest do
     assert %{"error" => "unauthorized"} = json_response(unauthorized_conn, 401)
   end
 
+  test "a session requires its own login proof even with IP locking disabled", %{conn: conn} do
+    with_instance_config(%{mod_lock_ip: false}, fn ->
+      user = moderator_fixture(%{password: "test-only password"})
+
+      login =
+        post(conn, "/manage/login", %{"username" => user.username, "password" => "test-only password"})
+
+      assert %{
+               value: proof,
+               http_only: true,
+               same_site: "Lax",
+               path: "/"
+             } = login.resp_cookies["eirinchan_mod_proof"]
+
+      refute login.resp_body =~ proof
+      refute proof in Map.values(get_session(login))
+
+      session = recycle(login)
+      moved = %{session | remote_ip: {192, 0, 2, 33}}
+      assert get(moved, "/manage/session").status == 200
+
+      without = Plug.Test.delete_req_cookie(session, "eirinchan_mod_proof")
+      assert get(without, "/manage/session").status == 401
+      assert get(without, "/manage/config/browser").status == 302
+
+      other = put_req_cookie(without, "eirinchan_mod_proof", EirinchanWeb.ManageSecurity.generate_token())
+      assert get(other, "/manage/dashboard").status == 401
+
+      logout = delete(session, "/manage/logout")
+      assert logout.resp_cookies["eirinchan_mod_proof"].max_age == 0
+      assert get(session, "/manage/session").status == 401
+    end)
+  end
+
+  test "saved custom code stays out of moderator board pages", %{conn: conn} do
+    with_instance_config(%{allow_user_custom_code: true}, fn ->
+      board = board_fixture()
+      url = "/#{board.uri}/index.html"
+      visitor = get(conn, url) |> html_response(200)
+      staff = login_moderator(conn, moderator_fixture()) |> get(url) |> html_response(200)
+
+      for script <- ["options/user-js.js", "options/user-css.js"] do
+        assert visitor =~ script
+        refute staff =~ script
+      end
+
+      assert staff
+             |> Floki.parse_document!()
+             |> Floki.attribute("meta[name='eirinchan:allow-user-custom-code']", "content") == ["false"]
+    end)
+  end
+
   test "both logout routes invalidate the server session, including a previously issued cookie",
        %{conn: conn} do
     for route <- ["/manage/logout", "/manage/logout/browser"] do
@@ -243,6 +295,7 @@ defmodule EirinchanWeb.ManageSessionControllerTest do
       |> recycle()
       |> Phoenix.ConnTest.init_test_session(%{
         moderator_user_id: get_session(login_conn, :moderator_user_id),
+        moderator_proof_digest: get_session(login_conn, :moderator_proof_digest),
         secure_manage_token: get_session(login_conn, :secure_manage_token),
         moderator_session_fingerprint: get_session(login_conn, :moderator_session_fingerprint),
         moderator_login_ip: get_session(login_conn, :moderator_login_ip),
@@ -273,6 +326,7 @@ defmodule EirinchanWeb.ManageSessionControllerTest do
       |> recycle()
       |> Phoenix.ConnTest.init_test_session(%{
         moderator_user_id: get_session(login_conn, :moderator_user_id),
+        moderator_proof_digest: get_session(login_conn, :moderator_proof_digest),
         secure_manage_token: get_session(login_conn, :secure_manage_token),
         moderator_session_fingerprint: get_session(login_conn, :moderator_session_fingerprint),
         moderator_login_ip: get_session(login_conn, :moderator_login_ip),

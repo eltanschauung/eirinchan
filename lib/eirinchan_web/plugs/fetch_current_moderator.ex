@@ -4,6 +4,7 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
   alias Eirinchan.IpCrypt
   alias Eirinchan.Moderation
   alias Eirinchan.Settings
+  alias EirinchanWeb.ManageSecurity
   alias EirinchanWeb.RequestMeta
 
   def init(opts), do: opts
@@ -26,7 +27,8 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
         login_ip = get_session(conn, :moderator_login_ip)
         issued_at = get_session(conn, :moderator_session_issued_at)
         last_seen_at = get_session(conn, :moderator_session_last_seen_at)
-        moderator = Moderation.get_user(moderator_user_id)
+        moderator =
+          if ManageSecurity.valid_browser_proof?(conn), do: Moderation.get_user(moderator_user_id)
 
         if is_binary(session_token) and byte_size(session_token) == 32 and
              valid_session?(
@@ -39,11 +41,11 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
                config
              ) do
           conn =
-            if EirinchanWeb.ManageSecurity.refresh_session_activity?(last_seen_at) do
+            if ManageSecurity.refresh_session_activity?(last_seen_at) do
               put_session(
                 conn,
                 :moderator_session_last_seen_at,
-                EirinchanWeb.ManageSecurity.current_session_issued_at()
+                ManageSecurity.current_session_issued_at()
               )
             else
               conn
@@ -80,8 +82,8 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
          last_seen_at,
          config
        ) do
-    expected_fingerprint = EirinchanWeb.ManageSecurity.session_fingerprint(moderator)
-    current_ip = EirinchanWeb.ManageSecurity.ip_fingerprint(remote_ip)
+    expected_fingerprint = ManageSecurity.session_fingerprint(moderator)
+    current_ip = ManageSecurity.ip_fingerprint(remote_ip)
 
     fingerprint_ok? =
       is_binary(session_fingerprint) and
@@ -95,7 +97,7 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
         true
       end
 
-    not EirinchanWeb.ManageSecurity.session_expired?(issued_at, last_seen_at, config) and
+    not ManageSecurity.session_expired?(issued_at, last_seen_at, config) and
       fingerprint_ok? and ip_ok?
   end
 end

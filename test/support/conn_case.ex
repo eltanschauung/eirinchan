@@ -41,6 +41,8 @@ defmodule EirinchanWeb.ConnCase do
   end
 
   def login_moderator(conn, moderator) do
+    proof = EirinchanWeb.ManageSecurity.generate_token()
+    conn = Plug.Test.put_req_cookie(conn, "eirinchan_mod_proof", proof)
     secure_manage_token = EirinchanWeb.ManageSecurity.generate_token()
     session_fingerprint = EirinchanWeb.ManageSecurity.session_fingerprint(moderator)
     login_ip = EirinchanWeb.ManageSecurity.ip_fingerprint(conn.remote_ip)
@@ -48,6 +50,7 @@ defmodule EirinchanWeb.ConnCase do
 
     Phoenix.ConnTest.init_test_session(conn,
       moderator_user_id: moderator.id,
+      moderator_proof_digest: :crypto.hash(:sha256, proof),
       secure_manage_token: secure_manage_token,
       moderator_session_fingerprint: session_fingerprint,
       moderator_login_ip: login_ip,

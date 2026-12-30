@@ -796,6 +796,23 @@ defmodule EirinchanWeb.ManagePageControllerTest do
     assert users_index < themes_index
   end
 
+  test "staff changes require the acting moderator's password in the body", %{conn: conn} do
+    admin = moderator_fixture(%{password: "actor test secret"})
+    target = moderator_fixture(%{role: "mod", password: "target test secret"})
+    session = login_moderator(conn, admin)
+    url = "/manage/users/browser/#{target.id}"
+
+    for path <- [url, url <> "/promote", url <> "/demote", "/manage/users/browser/new"] do
+      assert post(session, path, %{}).status == 403
+    end
+
+    assert post(session, url, %{"current_password" => "target test secret", "delete" => "1"}).status == 403
+    assert post(session, url <> "/promote?current_password=actor+test+secret", %{}).status == 403
+    assert Moderation.get_user(target.id).role == "mod"
+    assert post(session, url <> "/promote", %{"current_password" => "actor test secret"}).status == 302
+    assert Moderation.get_user(target.id).role == "admin"
+  end
+
   test "admin can manage users from the browser interface", %{conn: conn} do
     moderator = moderator_fixture(%{role: "admin", username: "admin"})
     board = board_fixture(%{title: "International Random"})
@@ -810,12 +827,15 @@ defmodule EirinchanWeb.ManagePageControllerTest do
     assert users_page =~ "Manage users"
     assert users_page =~ "Create a new user"
     assert users_page =~ target.username
+    assert users_page =~ ~s(name="current_password")
+    assert users_page =~ ~s(action="/manage/users/browser/#{target.id}/promote")
 
     conn =
       conn
       |> recycle()
       |> login_moderator(moderator)
       |> post("/manage/users/browser/new", %{
+        "current_password" => "correct horse battery staple",
         "username" => "newmod",
         "password" => "correct horse battery staple",
         "role" => "mod",
@@ -844,12 +864,14 @@ defmodule EirinchanWeb.ManagePageControllerTest do
 
     assert edit_page =~ "Edit user"
     assert edit_page =~ ~s(value="newmod")
+    assert edit_page =~ ~s(name="current_password")
 
     conn =
       conn
       |> recycle()
       |> login_moderator(moderator)
       |> post("/manage/users/browser/#{created.id}", %{
+        "current_password" => "correct horse battery staple",
         "username" => "renamedmod",
         "password" => "",
         "allboards" => "on"
@@ -865,7 +887,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
       conn
       |> recycle()
       |> login_moderator(moderator)
-      |> post("/manage/users/browser/#{created.id}/demote", %{})
+      |> post("/manage/users/browser/#{created.id}/demote", %{"current_password" => "correct horse battery staple"})
 
     assert redirected_to(conn) == "/manage/users/browser"
     assert Moderation.get_user(created.id).role == "janitor"
@@ -874,7 +896,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
       conn
       |> recycle()
       |> login_moderator(moderator)
-      |> post("/manage/users/browser/#{created.id}/promote", %{})
+      |> post("/manage/users/browser/#{created.id}/promote", %{"current_password" => "correct horse battery staple"})
 
     assert redirected_to(conn) == "/manage/users/browser"
     assert Moderation.get_user(created.id).role == "mod"
@@ -888,6 +910,7 @@ defmodule EirinchanWeb.ManagePageControllerTest do
       conn
       |> login_moderator(admin)
       |> post("/manage/users/browser/#{janitor.id}", %{
+        "current_password" => "correct horse battery staple",
         "username" => janitor.username,
         "password" => "short"
       })

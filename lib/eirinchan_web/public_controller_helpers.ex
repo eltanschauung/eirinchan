@@ -236,6 +236,18 @@ defmodule EirinchanWeb.PublicControllerHelpers do
         false
       end
 
+    # Board pages share an origin with management. Never run saved browser
+    # customizations with moderator privileges, even on a public board.
+    {head_meta_opts, javascript_config} =
+      if conn.assigns[:current_moderator] do
+        instance = Settings.effective_instance_config()
+        meta = Map.put(head_meta_opts[:config] || instance, :allow_user_custom_code, false)
+        scripts = Map.put(javascript_config || instance, :allow_user_custom_code, false)
+        {Keyword.put(head_meta_opts, :config, meta), scripts}
+      else
+        {head_meta_opts, javascript_config}
+      end
+
     assigns = [
       public_shell: true,
       show_nav_arrows_page: Keyword.get(opts, :show_nav_arrows_page, true),
