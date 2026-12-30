@@ -3036,6 +3036,35 @@ defmodule Eirinchan.PostsTest do
            ]
   end
 
+  test "edits derive tripcodes like new posts and keep them on unrelated changes" do
+    board = board_fixture()
+    thread = thread_fixture(board, %{name: "Alice#example"})
+    id = PublicIds.public_id(thread)
+    assert thread.tripcode
+
+    assert {:ok, edited} = Posts.update_post(board, id, %{name: "Alice", body: "edited"})
+    assert edited.tripcode == thread.tripcode
+
+    for {input, n} <- Enum.with_index(["Bob#another", "Bob##secure", "#only", "##only"]) do
+      expected = thread_fixture(board, %{name: input, body: "reference #{n}"})
+
+      assert {:ok, changed} =
+               Posts.update_post(board, id, %{name: input, tripcode: "!forged"})
+
+      assert changed.name == expected.name
+      assert changed.tripcode == expected.tripcode
+      assert changed.tripcode
+      assert changed.body == "edited"
+
+      assert {:ok, saved} = Posts.update_post(board, id, %{name: changed.name || "", body: "edited"})
+      assert saved.tripcode == expected.tripcode
+    end
+
+    assert {:ok, renamed} = Posts.update_post(board, id, %{name: "Plain"})
+    assert renamed.name == "Plain"
+    assert is_nil(renamed.tripcode)
+  end
+
   test "create_post generates and stores tripcodes from poster names" do
     board = board_fixture()
 

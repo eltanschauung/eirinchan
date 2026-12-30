@@ -16,10 +16,11 @@
           type="text"
           name="name"
           size="25"
-          maxlength="35"
+          maxlength={@config.max_name_length}
           autocomplete="off"
-          value={@post.name}
+          value={Eirinchan.Tripcode.display_name(@post.name)}
         />
+        <span :if={@post.tripcode} class="trip">{@post.tripcode}</span>
       </td>
     </tr>
     <tr>
