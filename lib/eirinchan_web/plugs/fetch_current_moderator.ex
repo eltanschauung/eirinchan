@@ -3,18 +3,13 @@ defmodule EirinchanWeb.Plugs.FetchCurrentModerator do
 
   alias Eirinchan.IpCrypt
   alias Eirinchan.Moderation
-  alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias EirinchanWeb.RequestMeta
 
   def init(opts), do: opts
 
   def call(conn, _opts) do
-    config =
-      Config.compose(nil, Settings.current_instance_config(), %{},
-        request_host: RequestMeta.request_host(conn)
-      )
-
+    config = Settings.effective_instance_config()
     remote_ip = RequestMeta.effective_remote_ip(conn)
 
     IpCrypt.configure_for_request(config, remote_ip)

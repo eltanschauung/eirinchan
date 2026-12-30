@@ -2,7 +2,6 @@ defmodule EirinchanWeb.FeedbackManagementController do
   use EirinchanWeb, :controller
 
   alias Eirinchan.Feedback
-  alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias EirinchanWeb.ModerationAudit
 
@@ -47,6 +46,6 @@ defmodule EirinchanWeb.FeedbackManagementController do
   end
 
   defp instance_config do
-    Config.compose(nil, Settings.current_instance_config(), %{})
+    Settings.effective_instance_config()
   end
 end

@@ -98,7 +98,7 @@ defmodule Eirinchan.Posts do
           {:ok, Post.t()} | {:error, :not_found | Ecto.Changeset.t()}
   def update_thread_state(%BoardRecord{} = board, thread_id, attrs, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     with {:ok, [thread | _]} <- PostsThreadLookup.get_thread(board, thread_id, repo: repo),
          {:ok, updated_thread} <-
@@ -135,7 +135,7 @@ defmodule Eirinchan.Posts do
 
   defp do_delete_post(board, post_id, password, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
     password = trim_to_nil(password)
 
     with {:ok, normalized_post_id} <- PostsThreadLookup.normalize_thread_id(post_id),
@@ -335,7 +335,7 @@ defmodule Eirinchan.Posts do
       :ok
     else
       repo = Keyword.get(opts, :repo, Repo)
-      config = Keyword.get(opts, :config, Config.compose())
+      config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
       with %Post{} = thread <-
              repo.one(
@@ -558,7 +558,7 @@ defmodule Eirinchan.Posts do
           {:ok, Post.t()} | {:error, :not_found | Ecto.Changeset.t() | :cite_insert_failed}
   def update_post(%BoardRecord{} = board, post_id, attrs, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
     attrs = normalize_attrs(attrs)
 
     with {:ok, post} <- get_post(board, post_id, repo: repo),
@@ -695,7 +695,7 @@ defmodule Eirinchan.Posts do
 
   @spec list_threads(BoardRecord.t(), keyword()) :: [Post.t()]
   def list_threads(%BoardRecord{} = board, opts \\ []) do
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
     page = Keyword.get(opts, :page, 1)
     {:ok, page_data} = list_threads_page(board, page, Keyword.put(opts, :config, config))
     Enum.map(page_data.threads, & &1.thread)
@@ -1027,7 +1027,7 @@ defmodule Eirinchan.Posts do
           {:ok, map()} | {:error, :not_found}
   def list_catalog_page(%BoardRecord{} = board, page, opts \\ []) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
     sort_by = normalize_catalog_sort(Keyword.get(opts, :sort_by, "bump:desc"))
     search_term = normalize_catalog_search(Keyword.get(opts, :search, ""))
 

@@ -21,8 +21,10 @@ defmodule EirinchanWeb.Plugs.LoadBoard do
 
     if record do
       instance = Eirinchan.Settings.current_instance_config()
-      base = Eirinchan.Runtime.bootstrap(instance_overrides: instance, request_host: BoardRuntime.request_host(conn))
-      board = record |> BoardRecord.to_board() |> Board.with_runtime_paths(base.config)
+      # Board paths use instance templates. Only the final board configuration
+      # needs a request-specific referer pattern and viewer timezone.
+      base = Eirinchan.Settings.effective_instance_config()
+      board = record |> BoardRecord.to_board() |> Board.with_runtime_paths(base)
       config = BoardRuntime.board_config(record, conn, instance_config: instance, runtime_board: board)
 
       conn

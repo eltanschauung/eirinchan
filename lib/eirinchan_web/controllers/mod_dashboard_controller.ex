@@ -5,7 +5,6 @@ defmodule EirinchanWeb.ModDashboardController do
   alias Eirinchan.Moderation
   alias Eirinchan.Posts
   alias Eirinchan.Reports
-  alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias EirinchanWeb.Param
 
@@ -30,7 +29,7 @@ defmodule EirinchanWeb.ModDashboardController do
   def recent(conn, params) do
     boards = Moderation.list_accessible_boards(conn.assigns.current_moderator)
     board_ids = Enum.map(boards, & &1.id)
-    config = Config.compose(nil, Settings.current_instance_config(), %{})
+    config = Settings.effective_instance_config()
     maximum = positive_limit(config.moderation_recent_posts_max, @max_recent_posts, 500)
     default = positive_limit(config.moderation_recent_posts_default, 25, maximum)
     limit = Param.bounded_integer(Map.get(params, "limit"), default, max: maximum)
