@@ -2,6 +2,15 @@ defmodule EirinchanWeb.ShowYous do
   alias Eirinchan.PostOwnership
   alias Eirinchan.Posts.PublicIds
 
+  @max_post_ids 500
+
+  def max_post_ids do
+    case Map.get(Eirinchan.Settings.effective_instance_config(), :you_markers_max_post_ids, @max_post_ids) do
+      value when is_integer(value) and value > 0 -> min(value, 5_000)
+      _other -> @max_post_ids
+    end
+  end
+
   def enabled?(conn) do
     case conn.req_cookies["show_yous"] do
       "false" -> false

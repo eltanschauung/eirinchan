@@ -39,6 +39,7 @@
 
     var ownPosts = readOwnPosts();
     var boardPosts = ownPosts[board] || [];
+    var previousLength = boardPosts.length;
 
     postIds.forEach(function (postId) {
       var normalized = String(postId);
@@ -48,6 +49,7 @@
       }
     });
 
+    if (boardPosts.length === previousLength) return;
     ownPosts[board] = boardPosts;
     writeOwnPosts(ownPosts);
   }
@@ -285,25 +287,51 @@
     return postIds;
   }
 
+  // A fragment replacement can announce many posts from the same thread.
+  // Scan each thread once per turn and share lookups within the board only.
+  var pending = new Set();
+
   function processThread(root) {
     if (!showYousEnabled()) return;
-
+    if (pending.has(root)) return;
     var board = threadBoard(root);
-    var postIds = collectPostIds(root);
-
-    if (!board || !postIds.length) return;
-
+    if (!board) return;
     applyCachedMarkers(root, board);
+    if (!pending.size) queueMicrotask(flushMarkers);
+    pending.add(root);
+  }
 
-    $.ajax({
-      type: "POST",
-      url: "/api/you-markers/" + encodeURIComponent(board),
-      contentType: "application/json",
-      dataType: "json",
-      data: JSON.stringify({ post_ids: postIds })
-    }).done(function (response) {
-      if (response && response.enabled !== false) {
-        markOwnedPosts(root, board, response.post_ids || []);
+  function flushMarkers() {
+    var batches = new Map();
+    pending.forEach(function (root) {
+      var board = threadBoard(root);
+      if (!board) return;
+      if (!batches.has(board)) batches.set(board, []);
+      batches.get(board).push(root);
+    });
+    pending.clear();
+    if (!showYousEnabled()) return;
+
+    var token = $('meta[name="csrf-token"]').attr("content");
+    var limit = Number($('meta[name="you-markers-limit"]').attr("content"));
+    if (!Number.isInteger(limit) || limit < 1 || limit > 5000) limit = 500;
+
+    batches.forEach(function (roots, board) {
+      if (!token) return;
+      var ids = collectPostIds(roots);
+      for (var i = 0; i < ids.length; i += limit) {
+        $.ajax({
+          type: "POST",
+          url: "/api/you-markers/" + encodeURIComponent(board),
+          headers: {"X-CSRF-Token": token},
+          contentType: "application/json",
+          dataType: "json",
+          data: JSON.stringify({ post_ids: ids.slice(i, i + limit) })
+        }).done(function (response) {
+          if (response && response.enabled !== false && response.post_ids && response.post_ids.length) {
+            markOwnedPosts(roots, board, response.post_ids);
+          }
+        });
       }
     });
   }

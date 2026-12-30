@@ -2,10 +2,7 @@ defmodule EirinchanWeb.YouMarkersController do
   use EirinchanWeb, :controller
 
   alias Eirinchan.Boards
-  alias Eirinchan.Settings
   alias EirinchanWeb.ShowYous
-
-  @max_post_ids 500
 
   def show(conn, %{"board" => board_uri} = params) do
     case Boards.get_board_by_uri(board_uri) do
@@ -16,7 +13,7 @@ defmodule EirinchanWeb.YouMarkersController do
         post_ids =
           params
           |> Map.get("post_ids", [])
-          |> normalize_post_ids(max_post_ids())
+          |> normalize_post_ids(ShowYous.max_post_ids())
 
         owned_post_ids =
           conn
@@ -49,11 +46,4 @@ defmodule EirinchanWeb.YouMarkersController do
   end
 
   defp post_id(_), do: nil
-
-  defp max_post_ids do
-    case Map.get(Settings.effective_instance_config(), :you_markers_max_post_ids, @max_post_ids) do
-      value when is_integer(value) and value > 0 -> min(value, 5_000)
-      _other -> @max_post_ids
-    end
-  end
 end

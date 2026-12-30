@@ -156,3 +156,33 @@ test("legacy positional quote markers are migrated without duplication", () => {
   assert.equal(group.querySelectorAll('[data-quote-annotation="you"]').length, 1);
   assert.equal(group.textContent.replace(/\s+/g, " ").trim(), "(You) (Cross-Thread)");
 });
+
+test("marker requests coalesce by board, carry CSRF and honor batch limits", async () => {
+  const dom = setup();
+  const {document, jQuery: $} = dom.window;
+  document.head.innerHTML = '<meta name="csrf-token" content="sample"><meta name="you-markers-limit" content="2">';
+  const calls = [];
+  $.ajax = (opts) => {
+    calls.push([opts.url, opts.headers["X-CSRF-Token"], JSON.parse(opts.data).post_ids]);
+    return {done(cb) { cb({enabled: true, post_ids: opts.url.endsWith("/a") ? [2] : []}); }};
+  };
+  const root = document.createElement("div");
+  for (const [board, id] of [["a",1], ["a",2], ["a",3], ["b",2]]) {
+    root.insertAdjacentHTML("beforeend", '<div class="thread" data-board="'+board+'"><div class="post reply" id="reply_'+id+'"><span class="name"></span><a class="post_no" id="post_no_'+id+'"></a></div></div>');
+  }
+  $(document).trigger("fragment_init", [root]);
+  $(document).trigger("new_post", [root.querySelector(".reply")]);
+  await Promise.resolve();
+  assert.deepEqual(calls, [
+    ["/api/you-markers/a","sample",["1","2"]],
+    ["/api/you-markers/a","sample",["3"]],
+    ["/api/you-markers/b","sample",["2"]]
+  ]);
+  assert.equal(root.querySelectorAll(".own_post").length, 1);
+  assert.ok(root.querySelector('[data-board="a"] .you'));
+  document.head.innerHTML = "";
+  $(document).trigger("fragment_init", [root]);
+  await Promise.resolve();
+  assert.equal(calls.length, 3);
+  dom.window.close();
+});
