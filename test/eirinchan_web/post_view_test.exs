@@ -420,6 +420,20 @@ defmodule EirinchanWeb.PostViewTest do
     assert html =~ ~s|data-quote-annotation="you">(You)</small>|
   end
 
+  test "plain lines stay escaped beside markup, links and indented commands" do
+    post = %Post{
+      body: "plain & 'quoted' text\n  truth:**red**\nmid <tag>\nhttps://example.org/\n>green"
+    }
+
+    html = PostView.body_html(post, %BoardRecord{uri: "bant"}, post, Config.compose())
+
+    assert html =~ "plain &amp; &#39;quoted&#39; text"
+    assert html =~ ~s(<span class="truth"><span class="spoiler">red</span></span>)
+    assert html =~ "mid &lt;tag&gt;"
+    assert html =~ ~s(href="https://example.org/")
+    assert html =~ ~s(<span class="quote">&gt;green</span>)
+  end
+
   test "body_html renders vichan-style inline and line formatting" do
     config = Config.compose()
 
