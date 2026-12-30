@@ -399,3 +399,24 @@ test("thread hiding owns persistence and prepares updater replacements atomicall
   assert.equal(window.EirinchanThreadHiding.isManuallyHidden(nextReplacement), false);
   window.close();
 });
+
+test("reply filters respect board-local post numbers on mixed pages", async t => {
+  const window = await filterWindow({
+    storedState: JSON.stringify({
+      postFilter: {bant: {"100": [{post: "101", hideReplies: true}]}},
+      generalFilter: [{type: "constructor", value: "ignored"}, {type: "name", value: "^Match", regex: true}]
+    }),
+    posts: post({id: 100}) + post({id: 101}) +
+      post({id: 102, comment: "<a>&gt;&gt;101</a>"}) + post({id: 103, name: "Matches"})
+  });
+  t.after(() => window.close());
+  const {document} = window;
+  document.body.insertAdjacentHTML("beforeend",
+    '<div class="thread" id="thread_200" data-board="other">' +
+    post({id: 202, comment: "<a>&gt;&gt;101</a>"}) + "</div>");
+  window.EirinchanPostFilter.apply();
+  const hidden = id => document.getElementById("reply_" + id).classList.contains("post-filter-hidden");
+  assert.equal(hidden(102), true);
+  assert.equal(hidden(103), true);
+  assert.equal(hidden(202), false);
+});
