@@ -8,6 +8,27 @@ defmodule EirinchanWeb.PostManagementControllerTest do
   alias Eirinchan.Posts.PublicIds
   alias Eirinchan.Repo
 
+  test "a name-only edit keeps the body and returns only the display name", %{conn: conn} do
+    board = board_fixture()
+    thread = thread_fixture(board)
+    moderator = moderator_fixture(%{role: "admin"})
+    path = "/manage/boards/#{board.uri}/posts/#{PublicIds.public_id(thread)}"
+
+    response =
+      conn
+      |> login_moderator(moderator)
+      |> put_secure_manage_token()
+      |> put_req_header("accept", "application/json")
+      |> patch(path, %{"name" => "Alice#example", "tripcode" => "!forged"})
+
+    assert %{"data" => %{"name" => "Alice", "body" => body}} = json_response(response, 200)
+    assert body == thread.body
+    refute response.resp_body =~ "#example"
+
+    saved = Repo.get!(Post, thread.id)
+    assert saved.tripcode =~ ~r/^!.{10}$/
+  end
+
   test "shows, edits, deletes files, spoilerizes, and deletes board posts", %{conn: conn} do
     board = board_fixture()
     moderator = moderator_fixture(%{role: "admin"})

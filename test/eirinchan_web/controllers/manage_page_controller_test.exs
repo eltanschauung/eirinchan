@@ -2366,6 +2366,26 @@ defmodule EirinchanWeb.ManagePageControllerTest do
     assert html_response(denied, 403) =~ "Moderator access required."
   end
 
+  test "browser edits never expose a tripcode secret in the name field", %{conn: conn} do
+    moderator = moderator_fixture(%{role: "admin"})
+    board = board_fixture()
+    thread = thread_fixture(board)
+    reply = reply_fixture(board, thread)
+    id = PublicIds.public_id(reply)
+    path = "/manage/boards/#{board.uri}/posts/#{id}/edit/browser"
+    conn = login_moderator(conn, moderator)
+
+    assert redirected_to(patch(conn, path, %{"name" => "Alice##example", "body" => "Edited"}))
+    assert {:ok, updated} = Eirinchan.Posts.get_post(board, id)
+    assert updated.name == "Alice"
+    assert String.starts_with?(updated.tripcode, "!!")
+
+    page = get(conn, path) |> html_response(200)
+    assert page =~ updated.tripcode
+    assert Floki.attribute(Floki.parse_document!(page), "input[name=name]", "value") == ["Alice"]
+    refute page =~ "##example"
+  end
+
   test "browser edit post page matches vichan form structure and updates posts", %{conn: conn} do
     moderator = moderator_fixture(%{role: "admin"})
     board = board_fixture(%{uri: "editx", title: "EditX"})

@@ -1539,11 +1539,30 @@ defmodule Eirinchan.Posts do
     end
   end
 
+  # An edit form contains only the public name. Reposting it (including
+  # an empty name for a trip-only post) must not discard the stored trip.
+  defp edited_identity(%{"name" => value} = attrs, post, config) do
+    name = blank_to_nil(value)
+
+    if name == post.name do
+      Map.delete(attrs, "name")
+    else
+      {display_name, tripcode} = Eirinchan.Tripcode.split_name_and_tripcode(name, config)
+      Map.merge(attrs, %{"name" => display_name, "tripcode" => tripcode})
+    end
+  end
+
+  defp edited_identity(attrs, _post, _config), do: attrs
+
   defp normalize_moderation_post_update(post, attrs, config) do
-    attrs =
+    changes =
       attrs
       |> Map.take(["name", "email", "subject", "body"])
-      |> Text.normalize(config)
+      |> edited_identity(post, config)
+
+    # Text normalization supplies defaults for new posts. PATCH must only
+    # apply the fields submitted, plus any derived tripcode.
+    attrs = changes |> Text.normalize(config) |> Map.take(Map.keys(changes))
 
     slug =
       if is_nil(post.thread_id) do
