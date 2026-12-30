@@ -3,10 +3,10 @@
     {
       "label": "bundle:core",
       "output": "priv/static/js/bundle-public-core.js",
-      "output_bytes": 138107,
+      "output_bytes": 138561,
       "public_path": "/js/bundle-public-core.js",
-      "sha256": "84260296ab13d31297accffd7eca2b88b8f1da0d2a6d0f7711bd15f86ee17cad",
-      "source_bytes": 183533,
+      "sha256": "09a1241f40b7f1bd41545ed52dfdb01b792ca3d7cb4f9228c57a428c143108fe",
+      "source_bytes": 184478,
       "sources": [
         "priv/static/js/jquery.min.js",
         "assets/js/options.js",
@@ -234,10 +234,10 @@
     {
       "label": "maintained:js/image-hover.js",
       "output": "priv/static/js/image-hover.js",
-      "output_bytes": 3156,
+      "output_bytes": 3364,
       "public_path": "/js/image-hover.js",
-      "sha256": "e47cde8ede5494b81db1161400a413f48258c59b56a146d4fcd91b41d5a88231",
-      "source_bytes": 5643,
+      "sha256": "7ec6892ab65c6b8450e04b57e1585bd6cc6d04e9d0f3bf2fa6ae21d1f5670706",
+      "source_bytes": 6028,
       "sources": [
         "assets/js/image-hover.js"
       ]
@@ -487,10 +487,10 @@
     {
       "label": "maintained:js/webm-settings.js",
       "output": "priv/static/js/webm-settings.js",
-      "output_bytes": 1327,
+      "output_bytes": 1573,
       "public_path": "/js/webm-settings.js",
-      "sha256": "c00f3b38910edfc9546a572a3a71a19f7672fd9dbd884bb97d39d4be16dac368",
-      "source_bytes": 2473,
+      "sha256": "307797430ab644f2a647c66bd0b7fdb12e2eafe87430359e21b5fa20c0e2d484",
+      "source_bytes": 3033,
       "sources": [
         "assets/js/webm-settings.js"
       ]

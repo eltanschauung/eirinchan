@@ -93,6 +93,7 @@ async function menuSignature(activePage) {
       "imageHover",
       "catalogImageHover",
       "imageHoverFollowCursor",
+      "smoothImageEnlarge",
       "show-yous"
     ].map((id) => [id, !!window.document.getElementById(id)]),
     filters: [
@@ -130,4 +131,22 @@ test("every public page receives the board-index Options menu", async () => {
       `${activePage} Options menu differs from index`
     );
   }
+});
+
+test("video preferences accept legacy strings, clamp volume and reject invalid types", t => {
+  const {window} = new JSDOM("<body></body>", {runScripts: "outside-only", url: "https://example.test/"});
+  t.after(() => window.close());
+  window.localStorage.setItem("videovolume", '"0"');
+  window.localStorage.setItem("videoexpand", '"false"');
+  window.localStorage.setItem("videohover", '{}');
+  window.eval(sources.at(-1));
+  assert.equal(window.setting("videovolume"), 0);
+  assert.equal(window.setting("videoexpand"), false);
+  assert.equal(window.setting("videohover"), false);
+  window.changeSetting("videovolume", 2);
+  assert.equal(window.setting("videovolume"), 1);
+  window.changeSetting("videovolume", "0.65");
+  assert.equal(window.localStorage.getItem("videovolume"), "0.65");
+  window.changeSetting("videovolume", null);
+  assert.equal(window.setting("videovolume"), 0.4);
 });

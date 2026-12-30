@@ -78,3 +78,29 @@ test("smooth enlargement defaults on below the hover group and saves changes", a
   checkbox.click();
   assert.equal(window.localStorage.getItem("smoothImageEnlarge"), "false");
 });
+
+test("hover changes take effect on existing thumbnails and after history navigation", async t => {
+  const window = await imageHoverWindow();
+  t.after(() => window.close());
+  const {document, localStorage} = window;
+  const move = () => document.querySelector("#image-thumbnail").dispatchEvent(
+    new window.MouseEvent("mousemove", {bubbles: true})
+  );
+  const preview = () => document.getElementById("chx_hoverImage");
+  window.Options = {
+    get_tab: () => true,
+    extend_tab: (_, html) => document.body.insertAdjacentHTML("beforeend", html)
+  };
+  window.dispatchEvent(new window.PageTransitionEvent("pageshow", {persisted: true}));
+  const checkbox = document.querySelector("#imageHover input");
+  move();
+  assert.ok(preview());
+  checkbox.click();
+  move();
+  assert.equal(preview(), null);
+  localStorage.setItem("imageHover", "true");
+  window.dispatchEvent(new window.StorageEvent("storage", {key: "imageHover"}));
+  assert.equal(checkbox.checked, true);
+  move();
+  assert.ok(preview());
+});

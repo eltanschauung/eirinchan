@@ -10,24 +10,37 @@
     return typeof window._ === "function" ? window._(value) : value;
   }
 
+  var preferences = Object.create(null);
+
   function readSetting(name) {
+    if (name in preferences) return preferences[name];
     try {
-      var value = window.localStorage.getItem(name);
-      if (value === null) {
-        window.localStorage.setItem(name, "true");
-        return true;
-      }
-      return value === "true";
+      return preferences[name] = window.localStorage.getItem(name) !== "false";
     } catch (_error) {
       return true;
     }
   }
 
   function writeSetting(name, enabled) {
+    preferences[name] = enabled;
+    removePreview();
     try {
-      window.localStorage.setItem(name, enabled ? "true" : "false");
+      window.localStorage.setItem(name, String(enabled));
     } catch (_error) {}
   }
+
+  function refreshSettings() {
+    preferences = Object.create(null);
+    removePreview();
+    addOptions();
+  }
+
+  window.addEventListener("storage", function (event) {
+    if (event.key === null || event.key in preferences) refreshSettings();
+  });
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) refreshSettings();
+  });
 
   function addOptions() {
     if (!window.Options || !window.Options.get_tab("general")) return;
@@ -102,6 +115,8 @@
   }
 
   function showPreview(event) {
+    var setting = catalogPage() && this.matches(".thread-image") ? "catalogImageHover" : "imageHover";
+    if (!readSetting(setting) || $(this).parent().data("expanded")) return;
     var existing = $("#chx_hoverImage");
     var image = $(this);
     if (image.hasClass("yt-embed") || image.closest(".video-container").length) return;
@@ -139,15 +154,11 @@
   }
 
   function bindImageHover(root) {
-    var selectors = [];
-    if (readSetting("imageHover")) {
-      selectors.push(
-        'a[data-inline-expandable="true"] img.post-image',
-        'a[data-inline-expandable="true"] canvas.post-image'
-      );
-    }
-    if (readSetting("catalogImageHover") && catalogPage()) selectors.push(".thread-image");
-    if (!selectors.length) return;
+    var selectors = [
+      'a[data-inline-expandable="true"] img.post-image',
+      'a[data-inline-expandable="true"] canvas.post-image'
+    ];
+    if (catalogPage()) selectors.push(".thread-image");
 
     var selector = selectors.join(", ");
     var scope = $(root);
@@ -155,7 +166,7 @@
       .filter(selector)
       .add(scope.find(selector))
       .each(function () {
-        if ($(this).parent().data("expanded") || this.dataset.imageHoverBound === "true") return;
+        if (this.dataset.imageHoverBound === "true") return;
         this.dataset.imageHoverBound = "true";
         $(this).on("mousemove", showPreview).on("mouseout click", removePreview);
       });
