@@ -66,16 +66,23 @@
     }
   }
 
+  var expressions = new WeakMap();
+
   function normalizedRule(rule) {
-    if (!plainObject(rule) || !filterTypes[rule.type] || typeof rule.value !== "string") {
+    if (!plainObject(rule) || typeof rule.type !== "string" || !Object.hasOwn(filterTypes, rule.type) || typeof rule.value !== "string") {
       return null;
     }
 
     var value = rule.value.trim();
     if (!value) return null;
     var regex = rule.regex === true;
-    if (regex && !validRegex(value)) return null;
-    return {type: rule.type, value: value, regex: regex};
+    var normalized = {type: rule.type, value: value, regex: regex};
+    if (regex) {
+      var expression = validRegex(value);
+      if (!expression) return null;
+      expressions.set(normalized, expression);
+    }
+    return normalized;
   }
 
   function normalizedPostEntry(entry) {
@@ -93,11 +100,11 @@
   }
 
   function normalizePostFilters(value) {
-    var result = {};
+    var result = Object.create(null);
 
     ownKeys(value).forEach(function (board) {
       var threads = value[board];
-      var normalizedThreads = {};
+      var normalizedThreads = Object.create(null);
 
       ownKeys(threads).forEach(function (thread) {
         if (!Array.isArray(threads[thread])) return;
@@ -112,11 +119,11 @@
   }
 
   function normalizePurgeState(value, postFilters) {
-    var result = {};
+    var result = Object.create(null);
 
     ownKeys(postFilters).forEach(function (board) {
       var boardPurge = plainObject(value && value[board]) ? value[board] : {};
-      var normalizedThreads = {};
+      var normalizedThreads = Object.create(null);
 
       ownKeys(postFilters[board]).forEach(function (thread) {
         var purge = plainObject(boardPurge[thread]) ? boardPurge[thread] : {};
@@ -199,8 +206,8 @@
   function ensureThreadState(state, board, thread) {
     board = String(board || "");
     thread = String(thread || "");
-    if (!state.postFilter[board]) state.postFilter[board] = {};
-    if (!state.nextPurge[board]) state.nextPurge[board] = {};
+    if (!state.postFilter[board]) state.postFilter[board] = Object.create(null);
+    if (!state.nextPurge[board]) state.nextPurge[board] = Object.create(null);
     if (!state.postFilter[board][thread]) state.postFilter[board][thread] = [];
     state.nextPurge[board][thread] = {timestamp: now(), interval: 86400};
     return state.postFilter[board][thread];
@@ -390,7 +397,7 @@
 
   function generalRuleMatches(rule, values) {
     if (rule.regex) {
-      var expression = validRegex(rule.value);
+      var expression = expressions.get(rule);
       return !!expression && values.some(function (value) { return expression.test(value); });
     }
 
@@ -484,18 +491,15 @@
       }
     });
 
-    var values = {
-      name: runtime.forcedAnon
-        ? []
-        : [extractName(scope.find(".name").first()[0])],
-      trip: runtime.forcedAnon ? [] : [textValue(scope.find(".trip"))],
-      sub: [textValue(scope.find(".subject"))],
-      com: [textValue(scope.find(".body"))],
-      flag: flagValues(scope)
-    };
-
+    // Extract only the fields needed by active rules, once per post.
+    var values = Object.create(null);
     state.generalFilter.forEach(function (rule) {
-      var candidates = values[rule.type].filter(function (value) { return value !== ""; });
+      if (!values[rule.type]) {
+        values[rule.type] = fieldValues(scope, rule.type).filter(function (value) {
+          return value !== "";
+        });
+      }
+      var candidates = values[rule.type];
       if (generalRuleMatches(rule, candidates)) {
         scope.data(reasonKeys[rule.type], true);
         record.hidden = true;
@@ -505,15 +509,23 @@
     return record;
   }
 
+  function fieldValues(scope, type) {
+    switch (type) {
+      case "name": return runtime.forcedAnon ? [] : [extractName(scope.find(".name").first()[0])];
+      case "trip": return runtime.forcedAnon ? [] : [textValue(scope.find(".trip"))];
+      case "sub": return [textValue(scope.find(".subject"))];
+      case "com": return [textValue(scope.find(".body"))];
+      case "flag": return flagValues(scope);
+      default: return [];
+    }
+  }
+
   function quotesHiddenPost(scope, hiddenReplyIds) {
-    var found = false;
-
-    scope.find(".body a").not('[rel="nofollow"]').each(function () {
-      var match = $(this).text().match(/^>>(\d+)$/);
-      if (match && hiddenReplyIds.indexOf(match[1]) !== -1) found = true;
+    if (!hiddenReplyIds) return false;
+    return scope.find(".body a").not('[rel="nofollow"]').toArray().some(function (link) {
+      var match = link.textContent.match(/^>>(\d+)$/);
+      return match && hiddenReplyIds.has(match[1]);
     });
-
-    return found;
   }
 
   function setPostVisibility(record) {
@@ -578,12 +590,15 @@
     var records = pageElements(root).map(function (element) {
       return evaluateRecord(element, state);
     });
-    var hiddenReplyIds = records
-      .filter(function (record) { return record.hidden && record.hideReplies; })
-      .map(function (record) { return record.post; });
+    var hiddenByBoard = new Map();
+    records.forEach(function (record) {
+      if (!record.hidden || !record.hideReplies) return;
+      if (!hiddenByBoard.has(record.board)) hiddenByBoard.set(record.board, new Set());
+      hiddenByBoard.get(record.board).add(record.post);
+    });
 
     records.forEach(function (record) {
-      if (quotesHiddenPost(record.scope, hiddenReplyIds)) {
+      if (quotesHiddenPost(record.scope, hiddenByBoard.get(record.board))) {
         record.scope.data("hiddenByReply", true);
         record.hidden = true;
       }

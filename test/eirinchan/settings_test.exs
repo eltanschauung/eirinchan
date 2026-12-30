@@ -25,6 +25,36 @@ defmodule Eirinchan.SettingsTest do
     :ok
   end
 
+  test "raw, normalized and effective reads share a revision until refresh" do
+    path = Settings.config_path()
+    first = ~s({"maxBody":123})
+    File.write!(path, first)
+    assert Settings.raw_instance_config_json() == first
+    File.write!(path, ~s({"maxBody":456}))
+    assert Settings.current_instance_config().max_body == 123
+    assert Settings.effective_instance_config().max_body == 123
+
+    assert {:error, :stale} =
+             Settings.update_instance_config_from_json("{}", Settings.revision(first))
+
+    Settings.refresh_instance_config_cache()
+    assert Settings.effective_instance_config().max_body == 456
+    assert Settings.current_instance_config().max_body == 456
+    assert Settings.raw_instance_config_json() == ~s({"maxBody":456})
+  end
+
+  test "writes reject unreadable documents and malformed raw input without replacing settings" do
+    path = Settings.config_path()
+    assert {:error, :invalid_json} = Settings.persist_instance_config_raw_json("[]")
+    assert {:error, :invalid_json} = Settings.persist_instance_config_raw_json("{")
+    refute File.exists?(path)
+    File.write!(path, "{")
+    assert {:error, :invalid_json} = Settings.patch(%{max_body: 25})
+    assert {:error, :invalid_json} = Settings.persist_instance_config(%{})
+    assert {:error, :invalid_json} = Settings.update_instance_config_from_json("{}")
+    assert File.read!(path) == "{"
+  end
+
   test "current_instance_config is refreshed after persisting new config" do
     assert Settings.current_instance_config() == %{}
 
@@ -120,7 +150,10 @@ defmodule Eirinchan.SettingsTest do
     old = Settings.raw_instance_config_json()
     :ok = Settings.patch(%{threads_per_page: 10})
     :ok = Settings.patch(%{threads_preview: 3})
-    assert {:error, :stale} = Settings.update_instance_config_from_json(old, Settings.revision(old))
+
+    assert {:error, :stale} =
+             Settings.update_instance_config_from_json(old, Settings.revision(old))
+
     assert %{threads_per_page: 10, threads_preview: 3} = Settings.current_instance_config()
   end
 end

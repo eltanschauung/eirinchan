@@ -11,10 +11,23 @@
     return typeof window._ === "function" ? window._(value) : value;
   }
 
+  function normalize(name, value) {
+    if (name === "videovolume") {
+      // Older sliders persisted numbers as JSON strings.
+      if (typeof value === "string" && value.trim()) value = Number(value);
+      return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : defaults[name];
+    }
+    if (name === "videohover" || name === "videoexpand") {
+      if (value === "true" || value === "false") return value === "true";
+      return typeof value === "boolean" ? value : defaults[name];
+    }
+    return value;
+  }
+
   function readSetting(name) {
     try {
       var stored = window.localStorage.getItem(name);
-      return stored === null ? defaults[name] : JSON.parse(stored);
+      return stored === null ? defaults[name] : normalize(name, JSON.parse(stored));
     } catch (_error) {
       return defaults[name];
     }
@@ -22,7 +35,7 @@
 
   function writeSetting(name, value) {
     try {
-      window.localStorage.setItem(name, JSON.stringify(value));
+      window.localStorage.setItem(name, JSON.stringify(normalize(name, value)));
     } catch (_error) {}
   }
 
