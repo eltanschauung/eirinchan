@@ -62,6 +62,8 @@ test("erasing options storage removes all theme cookies and browser storage", as
       ["theme", "/"],
       ["board_themes", "/"],
       ["eirinchan_color_scheme", "/"],
+      ["navarrows", "/"],
+      ["show_yous", "/"],
       ["eirinchan_user_flag", "/"]
     ]
   );
@@ -82,4 +84,28 @@ test("erasing options storage expires theme cookies without the runtime helper",
   window.document.getElementById("options-storage-erase").click();
 
   assert.equal(window.document.cookie, "");
+});
+
+test("partial imports roll back on quota failure and custom code needs consent", async t => {
+  const window = await generalOptionsWindow();
+  t.after(() => window.close());
+  const storage = window.localStorage;
+  storage.setItem("draft", "keep");
+  const alerts = [];
+  window.alert = message => alerts.push(message);
+  const original = window.Storage.prototype.setItem;
+  window.Storage.prototype.setItem = function (key, value) {
+    if (key === "overflow") throw new window.DOMException("Full", "QuotaExceededError");
+    original.call(this, key, value);
+  };
+  const button = window.document.getElementById("options-storage-import");
+  window.prompt = () => JSON.stringify({draft: "replace", overflow: "large"});
+  button.click();
+  assert.match(alerts[0], /restored/);
+  assert.equal(storage.getItem("draft"), "keep");
+  window.confirm = () => false;
+  window.prompt = () => JSON.stringify({user_js: "example"});
+  button.click();
+  assert.equal(storage.getItem("user_js"), null);
+  assert.equal(storage.getItem("draft"), "keep");
 });

@@ -137,3 +137,10 @@ test("inline image concurrency comes from runtime metadata and defaults to ten",
   );
   assert.equal(runtimeContext({"eirinchan:inline-expand-max": "0"}).runtime.inlineExpandMax, 0);
 });
+
+test("reading existing preferences needs no write access", () => {
+  const {runtime, window} = runtimeContext();
+  window.localStorage = {getItem: () => "saved", setItem() { throw new Error("Full"); }};
+  assert.equal(runtime.readStorage("local", "name", ""), "saved");
+  assert.equal(runtime.writeStorage("local", "name", "changed"), false);
+});

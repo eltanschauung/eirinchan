@@ -11,7 +11,9 @@
     "theme",
     "board_themes",
     "eirinchan_color_scheme",
-    "eirinchan_user_flag"
+    "navarrows",
+    "show_yous",
+    document.querySelector('meta[name="eirinchan:user-flag-cookie-name"]')?.content || "eirinchan_user_flag"
   ];
 
   function translate(value) {
@@ -19,17 +21,12 @@
   }
 
   function storageObject() {
-    var result = {};
-
-    try {
-      for (var index = 0; index < window.localStorage.length; index += 1) {
-        var key = window.localStorage.key(index);
-        if (key !== null) result[key] = window.localStorage.getItem(key);
-      }
-    } catch (_error) {
-      return {};
+    var result = Object.create(null);
+    var storage = window.localStorage;
+    for (var index = 0; index < storage.length; index += 1) {
+      var key = storage.key(index);
+      if (key !== null) result[key] = storage.getItem(key);
     }
-
     return result;
   }
 
@@ -62,11 +59,23 @@
     return normalized;
   }
 
-  function replaceStorage(values) {
+  function writeSnapshot(values) {
     window.localStorage.clear();
     Object.keys(values).forEach(function (key) {
       window.localStorage.setItem(key, values[key]);
     });
+  }
+
+  function replaceStorage(values) {
+    var previous = storageObject();
+    try {
+      writeSnapshot(values);
+    } catch (_error) {
+      writeSnapshot(previous);
+      window.alert(translate("Storage import failed. Your previous settings were restored."));
+      return false;
+    }
+    return true;
   }
 
   function clearWatcher() {
@@ -132,7 +141,12 @@
     createStorageControls();
 
     $("#options-storage-export").off("click.optionsGeneral").on("click.optionsGeneral", function () {
-      $("#options-storage-output").val(JSON.stringify(storageObject())).prop("hidden", false).trigger("select");
+      var output = $("#options-storage-output").val("").prop("hidden", true);
+      try {
+        output.val(JSON.stringify(storageObject())).prop("hidden", false).trigger("select");
+      } catch (_error) {
+        window.alert(translate("Cannot read browser storage."));
+      }
     });
 
     $("#options-storage-import").off("click.optionsGeneral").on("click.optionsGeneral", function () {
@@ -140,10 +154,18 @@
       if (!serialized) return false;
 
       try {
-        replaceStorage(validatedImport(serialized));
-        window.location.reload();
+        var values = validatedImport(serialized);
       } catch (error) {
-        window.alert(error.message || translate("Storage import failed."));
+        window.alert(error instanceof SyntaxError ? translate("Invalid storage JSON.") : error.message);
+        return false;
+      }
+
+      try {
+        if ((values.user_js || values.user_css) &&
+            !window.confirm(translate("This backup contains custom JavaScript or CSS that can run on this site. Import only if you trust the source. Continue?"))) return false;
+        if (replaceStorage(values)) window.location.reload();
+      } catch (_error) {
+        window.alert(translate("Storage import failed. Check your saved settings."));
       }
       return false;
     });

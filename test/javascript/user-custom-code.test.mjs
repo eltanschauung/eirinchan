@@ -99,3 +99,20 @@ test("the administrative kill switch prevents custom-code controls and execution
   assert.equal(window.document.querySelector("style.user-css"), null);
   assert.equal(window.document.body.children.length, 0);
 });
+
+test("failed custom code saves keep the editor open and report the failure", () => {
+  for (const source of [userJsSource, userCssSource]) {
+    const window = customCodeWindow();
+    window.EirinchanRuntime.writeStorage = () => false;
+    let message;
+    window.alert = text => { message = text; };
+    window.eval(source);
+    const editor = window.document.querySelector("textarea");
+    editor.value = "unsaved";
+    window.document.querySelector("button").click();
+    assert.match(message, /Could not save/);
+    assert.equal(editor.value, "unsaved");
+    assert.equal(window.document.querySelector("style.user-css"), null);
+    window.close();
+  }
+});

@@ -172,11 +172,7 @@
 
   function storage(kind) {
     try {
-      var candidate = kind === "session" ? window.sessionStorage : window.localStorage;
-      var probe = "__eirinchan_storage_probe__";
-      candidate.setItem(probe, probe);
-      candidate.removeItem(probe);
-      return candidate;
+      return kind === "session" ? window.sessionStorage : window.localStorage;
     } catch (_error) {
       return null;
     }

@@ -3,10 +3,10 @@
     {
       "label": "bundle:core",
       "output": "priv/static/js/bundle-public-core.js",
-      "output_bytes": 138933,
+      "output_bytes": 139539,
       "public_path": "/js/bundle-public-core.js",
-      "sha256": "6c784c331708247e1823ce633c1488276230be0da8348e98e9186a7adb25b9d0",
-      "source_bytes": 185271,
+      "sha256": "4a6e96164047accbd923348facf56d26881e80489f13ed004d35f894bdccad80",
+      "source_bytes": 186253,
       "sources": [
         "priv/static/js/jquery.min.js",
         "assets/js/options.js",
@@ -311,10 +311,10 @@
     {
       "label": "maintained:js/options/general.js",
       "output": "priv/static/js/options/general.js",
-      "output_bytes": 3674,
+      "output_bytes": 4280,
       "public_path": "/js/options/general.js",
-      "sha256": "6d8527525472ba5e69ba77c0121ddc35bd23de2efafd743639ff3454f3abc025",
-      "source_bytes": 6006,
+      "sha256": "3223065fedfb5d556a81aa624f56fc3ff0c57ce1796c6d325ec3939ea1ad68e7",
+      "source_bytes": 6988,
       "sources": [
         "assets/js/options/general.js"
       ]
@@ -322,10 +322,10 @@
     {
       "label": "maintained:js/options/user-css.js",
       "output": "priv/static/js/options/user-css.js",
-      "output_bytes": 1225,
+      "output_bytes": 1332,
       "public_path": "/js/options/user-css.js",
-      "sha256": "169c9fe1c66fa66ac58b4453e5dd22152cf5a462f5c42756caf568024999ba50",
-      "source_bytes": 2043,
+      "sha256": "bbe7a6b35e9ad8fa48cd53636a9994c0183038a6a478f4d005cd757be99a3238",
+      "source_bytes": 2220,
       "sources": [
         "assets/js/options/user-css.js"
       ]
@@ -333,10 +333,10 @@
     {
       "label": "maintained:js/options/user-js.js",
       "output": "priv/static/js/options/user-js.js",
-      "output_bytes": 1793,
+      "output_bytes": 1907,
       "public_path": "/js/options/user-js.js",
-      "sha256": "bfe531ec25b76c42fdd19b566af20c9d86f836fc17e2749e558773671afedb6c",
-      "source_bytes": 3030,
+      "sha256": "4078c5f60105b89ef5d07c381e24df9593cf7737efe5aa319213dd86bf6ea7b8",
+      "source_bytes": 3207,
       "sources": [
         "assets/js/options/user-js.js"
       ]
@@ -410,10 +410,10 @@
     {
       "label": "maintained:js/runtime-config.js",
       "output": "priv/static/js/runtime-config.js",
-      "output_bytes": 8298,
+      "output_bytes": 8226,
       "public_path": "/js/runtime-config.js",
-      "sha256": "c1eeae4999817fc73342d7dcb6ae259d1a5d5687cfd09b4cc841d25bed76c9af",
-      "source_bytes": 16171,
+      "sha256": "bdd9897ba700c1b9be4335ef4bca2fd1c52bdef840f54ac37befa2fe40c3211f",
+      "source_bytes": 16015,
       "sources": [
         "assets/js/runtime-config.js"
       ]

@@ -25,8 +25,13 @@
   }
 
   function write(value) {
-    if (runtime.writeStorage) runtime.writeStorage("local", "user_js", value);
-    else window.localStorage.setItem("user_js", value);
+    try {
+      if (runtime.writeStorage) return runtime.writeStorage("local", "user_js", value) !== false;
+      window.localStorage.setItem("user_js", value);
+      return true;
+    } catch (_error) {
+      return false;
+    }
   }
 
   function normalize(value) {
@@ -59,7 +64,7 @@
   }
 
   button.on("click", function () {
-    write(normalize(textarea.val()));
+    if (!write(normalize(textarea.val()))) return window.alert(translate("Could not save changes in browser storage."));
     window.location.reload();
   });
 
