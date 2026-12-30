@@ -24,7 +24,7 @@
       <th>Password <%= unless @new do %><small style="font-weight:normal">(new; optional)</small><% end %></th>
       <td>
         <%= if @can_edit_password? do %>
-          <input size="20" minlength={@credential_limits.password_min} maxlength={@credential_limits.password_max} type="password" name="password" value="" autocomplete="off" />
+          <input size="20" minlength={@credential_limits.password_min} maxlength={@credential_limits.password_max} type="password" name="password" value="" autocomplete="new-password" />
         <% else %>
           -
         <% end %>
@@ -79,6 +79,10 @@
           <% end %>
         </ul>
       </td>
+    </tr>
+    <tr>
+      <th><label for="current_password">Your current password</label></th>
+      <td><input id="current_password" name="current_password" type="password" autocomplete="current-password" required /></td>
     </tr>
   </table>
 

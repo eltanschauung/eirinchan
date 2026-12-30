@@ -1,5 +1,6 @@
 defmodule EirinchanWeb.ManageSecurity do
   import Plug.Conn
+  alias Eirinchan.ManageLoginThrottle
   alias Eirinchan.Moderation
   alias Eirinchan.Moderation.ModUser
 
@@ -56,6 +57,31 @@ defmodule EirinchanWeb.ManageSecurity do
   end
 
   def credentials(_), do: {"", ""}
+
+  def confirm_password(%{body_params: %{"current_password" => password}} = conn, actor)
+      when is_binary(password) and byte_size(password) in 1..65536 do
+    config = Eirinchan.Settings.current_instance_config()
+    ip = EirinchanWeb.RequestMeta.effective_remote_ip(conn)
+
+    case ManageLoginThrottle.acquire(actor.username, ip, config) do
+      {:ok, lease} ->
+        try do
+          if String.valid?(password) and ModUser.verify_password(actor, password) do
+            :ok
+          else
+            ManageLoginThrottle.record_failure(actor.username, ip, config)
+            :invalid
+          end
+        after
+          ManageLoginThrottle.release(lease)
+        end
+
+      {:error, _} ->
+        :limited
+    end
+  end
+
+  def confirm_password(_, _), do: :invalid
 
   def generate_token do
     :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)

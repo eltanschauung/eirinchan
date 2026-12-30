@@ -37,36 +37,23 @@
         <% end %>
       </td>
       <td>
-        <%= if @moderator.id != user.id and user.role != "admin" do %>
-          <form
-            action={"/manage/users/browser/#{user.id}/promote"}
-            method="post"
-            class="inline-form"
-            style="display:inline"
-          >
-            <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
-            <button
-              type="submit"
-              style="float:left;text-decoration:none;background:none;border:none;padding:0;cursor:pointer"
-              title="Promote"
-            >&#9650;</button>
-          </form>
-        <% end %>
-        <%= if user.role != "janitor" do %>
-          <form
-            action={"/manage/users/browser/#{user.id}/demote"}
-            method="post"
-            class="inline-form"
-            style="display:inline"
-          >
-            <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
-            <button
-              type="submit"
-              style="float:left;text-decoration:none;background:none;border:none;padding:0;cursor:pointer"
-              title="Demote"
-              data-confirm-message={if @moderator.id == user.id, do: "Are you sure you want to demote yourself?", else: nil}
-            >&#9660;</button>
-          </form>
+        <%= if EirinchanWeb.ModeratorPermissions.allowed?(@moderator, :promoteusers) do %>
+          <%= for {action, allowed} <- [{"promote", @moderator.id != user.id and user.role != "admin"}, {"demote", user.role != "janitor"}], allowed do %>
+            <details>
+              <summary>{String.capitalize(action)}</summary>
+              <form method="post" action={"/manage/users/browser/#{user.id}/#{action}"}>
+                <input type="hidden" name="_csrf_token" value={get_csrf_token()} />
+                <label>
+                  Your current password
+                  <input name="current_password" type="password" autocomplete="current-password" required />
+                </label>
+                <button
+                  type="submit"
+                  data-confirm-message={if @moderator.id == user.id, do: "Are you sure you want to demote yourself?", else: nil}
+                >{String.capitalize(action)} {user.username}</button>
+              </form>
+            </details>
+          <% end %>
         <% end %>
         <a class="unimportant" style="margin-left:5px;float:right" href={"/manage/log/browser?username=#{URI.encode(user.username)}"}>[log]</a>
         <a class="unimportant" style="margin-left:5px;float:right" href={"/manage/users/browser/#{user.id}"}>[edit]</a>
