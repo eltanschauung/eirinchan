@@ -42,6 +42,36 @@ defmodule EirinchanWeb.YouMarkersControllerTest do
     assert %{"enabled" => false, "post_ids" => []} = json_response(conn, 200)
   end
 
+  test "ownership lookup stays scoped to the board and browser", %{conn: conn} do
+    board = board_fixture()
+    mine = thread_fixture(board)
+    theirs = reply_fixture(board, mine)
+    elsewhere = thread_fixture(board_fixture())
+    token = browser_token("owner")
+    assert {:ok, _} = PostOwnership.record(token, elsewhere.id)
+    assert {:ok, _} = PostOwnership.record(token, mine.id)
+    assert {:ok, _} = PostOwnership.record(browser_token("other"), theirs.id)
+
+    ids = [
+      nil,
+      -1,
+      9_999_999_999,
+      Integer.to_string(mine.public_id),
+      mine.public_id,
+      theirs.public_id,
+      elsewhere.public_id
+    ]
+
+    result =
+      conn
+      |> put_req_cookie("browser_token", token)
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/you-markers/#{board.uri}", %{post_ids: ids})
+      |> json_response(200)
+
+    assert result["post_ids"] == [mine.public_id]
+  end
+
   test "api bounds oversized ownership lookups", %{conn: conn} do
     board = board_fixture(%{uri: "showyousbound", title: "Bounded Yous"})
     token = browser_token("show-yous-bounded")
