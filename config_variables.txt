@@ -534,9 +534,9 @@ Deprecated alias keys also accepted
 Anti-spam configuration
 =======================
 
-Administrators can inspect the effective posting rules, in order, at
-/manage/config/browser#antispam. Check /manage/boards/<uri>/config/browser#antispam
-for the result after board overrides. The JSON editor holds overrides only.
+Administrators can edit instance overrides at /manage/config/browser.
+To inspect posting rules in execution order after board overrides, visit
+/manage/boards/<uri>/config/browser#antispam. The JSON editor holds overrides only.
 Save a change to recalculate the view. Keep credentials and matching passwords
 private. The view hides password matches and omits provider secrets.
 
