@@ -6,47 +6,35 @@ defmodule Eirinchan.Settings do
   alias Eirinchan.Runtime.Config
   alias Eirinchan.SecureFile
 
-  @settings_cache_key {__MODULE__, :instance_config}
-  @effective_config_cache_key {__MODULE__, :effective_instance_config}
-  @raw_json_cache_key {__MODULE__, :raw_instance_config_json}
-
   @spec current_instance_config() :: map()
-  def current_instance_config do
-    case :persistent_term.get(cache_key(@settings_cache_key), :missing) do
-      :missing ->
-        config = persisted_instance_config_uncached() || %{}
-        :persistent_term.put(cache_key(@settings_cache_key), config)
-        config
-
-      config ->
-        config
-    end
-  end
+  def current_instance_config, do: cached(:overrides)
 
   @doc "Returns instance settings merged with defaults and normalized runtime bounds."
   @spec effective_instance_config() :: map()
-  def effective_instance_config do
-    case :persistent_term.get(cache_key(@effective_config_cache_key), :missing) do
-      :missing ->
-        config = Config.compose(nil, current_instance_config(), %{})
-        :persistent_term.put(cache_key(@effective_config_cache_key), config)
-        config
-
-      config ->
-        config
-    end
-  end
+  def effective_instance_config, do: cached(:effective)
 
   @spec raw_instance_config_json() :: binary() | nil
-  def raw_instance_config_json do
-    case :persistent_term.get(cache_key(@raw_json_cache_key), :missing) do
-      :missing ->
-        raw_json = raw_instance_config_json_uncached()
-        :persistent_term.put(cache_key(@raw_json_cache_key), raw_json)
-        raw_json
+  def raw_instance_config_json, do: cached(:raw)
 
-      raw_json ->
-        raw_json
+  # Use one snapshot for the editor and runtime. Serialize cold fills with
+  # writers so a late reader cannot republish a stale revision after a save.
+  defp cached(field) do
+    key = {__MODULE__, config_path()}
+
+    case :persistent_term.get(key, %{}) do
+      %{^field => value} ->
+        value
+
+      _ ->
+        exclusive(fn ->
+          snapshot = :persistent_term.get(key, nil) || load_snapshot()
+
+          snapshot =
+            Map.put_new_lazy(snapshot, field, fn -> Config.compose(nil, snapshot.overrides) end)
+
+          :persistent_term.put(key, snapshot)
+          Map.fetch!(snapshot, field)
+        end)
     end
   end
 
@@ -80,9 +68,11 @@ defmodule Eirinchan.Settings do
   end
 
   def refresh_instance_config_cache do
-    clear_cache_entry(@settings_cache_key)
-    clear_cache_entry(@effective_config_cache_key)
-    clear_cache_entry(@raw_json_cache_key)
+    exclusive(&invalidate_cache/0)
+  end
+
+  defp invalidate_cache do
+    :persistent_term.erase({__MODULE__, config_path()})
 
     if Process.whereis(EirinchanWeb.FragmentCache) do
       EirinchanWeb.FragmentCache.clear()
@@ -91,29 +81,26 @@ defmodule Eirinchan.Settings do
     :ok
   end
 
-  defp persisted_instance_config_uncached do
-    path = config_path()
+  @empty_snapshot %{raw: nil, overrides: %{}}
 
-    with true <- is_binary(path) and File.exists?(path),
-         {:ok, body} <- File.read(path),
-         {:ok, decoded} <- Jason.decode(body),
-         true <- is_map(decoded) do
-      Config.normalize_override_keys(decoded)
-    else
-      _ -> nil
+  defp load_snapshot do
+    case read_snapshot() do
+      {:ok, snapshot} -> snapshot
+      {:error, _} -> @empty_snapshot
     end
   end
 
-  defp raw_instance_config_json_uncached do
+  # Only an absent file can be treated as an empty document by writers.
+  defp read_snapshot do
     path = config_path()
 
-    with true <- is_binary(path) and File.exists?(path),
+    with true <- is_binary(path),
          {:ok, body} <- File.read(path),
-         {:ok, decoded} <- Jason.decode(body),
-         true <- is_map(decoded) do
-      body
+         {:ok, decoded} when is_map(decoded) <- Jason.decode(body) do
+      {:ok, %{raw: body, overrides: Config.normalize_override_keys(decoded)}}
     else
-      _ -> nil
+      {:error, :enoent} -> {:ok, @empty_snapshot}
+      _ -> {:error, :invalid_json}
     end
   end
 
@@ -130,96 +117,59 @@ defmodule Eirinchan.Settings do
   @doc "Apply a read-modify-write operation to the latest settings under the writer lock."
   def modify(fun) when is_function(fun, 1) do
     exclusive(fn ->
-      current = persisted_instance_config_uncached()
-
-      if is_nil(current) and File.exists?(config_path()) do
-        {:error, :invalid_json}
-      else
-        with {:ok, next, result} <- fun.(current || %{}),
-             :ok <- write_config(next) do
-          result
-        end
+      with {:ok, current} <- read_snapshot(),
+           {:ok, next, result} <- fun.(current.overrides),
+           :ok <- write_config(next, current) do
+        result
       end
     end)
   end
 
   def update_instance_config_from_json(raw_json, expected \\ nil) when is_binary(raw_json) do
-    with {:ok, decoded} <- Jason.decode(raw_json),
-         true <- is_map(decoded),
-         normalized <- Config.normalize_override_keys(decoded),
-         :ok <- Eirinchan.Antispam.Filter.validate(normalized),
-         :ok <- persist_instance_config_raw_json(raw_json, expected) do
-      {:ok, normalized}
+    with {:ok, decoded} when is_map(decoded) <- Jason.decode(raw_json),
+         normalized = Config.normalize_override_keys(decoded),
+         :ok <- Eirinchan.Antispam.Filter.validate(normalized) do
+      exclusive(fn ->
+        with {:ok, current} <- read_snapshot(),
+             :ok <- check_revision(current, expected),
+             :ok <- write_config(normalized, current, decoded, raw_json) do
+          {:ok, normalized}
+        end
+      end)
     else
-      {:error, %Jason.DecodeError{}} -> {:error, :invalid_json}
-      false -> {:error, :invalid_json}
-      {:error, _reason} = error -> error
+      {:error, :invalid_filter} = error -> error
+      _ -> {:error, :invalid_json}
     end
   end
 
+  defp check_revision(_current, nil), do: :ok
+
+  defp check_revision(current, expected) do
+    if expected == revision(current.raw || encode_for_edit(%{})), do: :ok, else: {:error, :stale}
+  end
+
   @spec persist_instance_config(map()) :: :ok | {:error, term()}
-  def persist_instance_config(overrides) when is_map(overrides),
-    do: exclusive(fn -> write_config(overrides) end)
-
-  defp write_config(overrides) do
-    path = config_path()
-
-    overrides =
-      overrides
-      |> preserve_hidden_instance_state(persisted_instance_config_uncached() || %{})
-
-    path
-    |> Path.dirname()
-    |> File.mkdir_p!()
-
-    overrides
-    |> stringify_keys()
-    |> Jason.encode_to_iodata!(pretty: true)
-    |> then(&SecureFile.atomic_write(path, &1))
-    |> tap(fn
-      :ok -> refresh_instance_config_cache()
-      _ -> :ok
-    end)
+  def persist_instance_config(overrides) when is_map(overrides) do
+    modify(fn _current -> {:ok, overrides, :ok} end)
   end
 
   def persist_instance_config_raw_json(raw_json, expected \\ nil) when is_binary(raw_json) do
-    exclusive(fn ->
-      if expected &&
-           expected != revision(raw_instance_config_json_uncached() || encode_for_edit(%{})) do
-        {:error, :stale}
-      else
-        write_raw(raw_json)
-      end
-    end)
+    with {:ok, _} <- update_instance_config_from_json(raw_json, expected), do: :ok
   end
 
-  defp write_raw(raw_json) do
-    path = config_path()
-    decoded = Jason.decode!(raw_json)
-
+  defp write_config(overrides, current, decoded \\ nil, raw_json \\ nil) do
     processed =
-      decoded
-      |> Config.normalize_override_keys()
-      |> preserve_hidden_instance_state(persisted_instance_config_uncached() || %{})
+      overrides
+      |> preserve_hidden_instance_state(current.overrides)
       |> stringify_keys()
 
-    persisted_json =
-      if processed == decoded do
-        raw_json
-      else
-        Jason.encode_to_iodata!(processed, pretty: true)
-      end
+    # Preserve the author's formatting when normalization changed nothing.
+    contents =
+      if processed == decoded,
+        do: raw_json,
+        else: Jason.encode_to_iodata!(processed, pretty: true)
 
-    path
-    |> Path.dirname()
-    |> File.mkdir_p!()
-
-    persisted_json
-    |> then(&SecureFile.atomic_write(path, &1))
-    |> tap(fn
-      :ok -> refresh_instance_config_cache()
-      _ -> :ok
-    end)
+    with :ok <- SecureFile.atomic_write(config_path(), contents), do: invalidate_cache()
   end
 
   @spec config_path() :: binary() | nil
@@ -378,14 +328,5 @@ defmodule Eirinchan.Settings do
 
   defp bump_asset_version(config) do
     Map.put(config, :asset_version, Integer.to_string(System.system_time(:millisecond)))
-  end
-
-  defp cache_key(base_key), do: {base_key, config_path()}
-
-  defp clear_cache_entry(base_key) do
-    :persistent_term.erase(cache_key(base_key))
-    :ok
-  rescue
-    ArgumentError -> :ok
   end
 end
