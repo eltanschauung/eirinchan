@@ -254,7 +254,18 @@
     hydrateWithin(document);
   }
 
-  window.addEventListener("pageshow", function () { hydrateWithin(document); });
+  window.addEventListener("pageshow", function (event) {
+    // A page restored from history may have missed edits on another page,
+    // including an explicit clear. Its old dirty markers no longer apply.
+    if (event.persisted) {
+      currentValue = initialValue();
+      document.querySelectorAll("form[data-post-form]").forEach(function (form) {
+        var field = flagField(form);
+        if (field) delete field.dataset.userFlagDirty;
+      });
+    }
+    hydrateWithin(document);
+  });
 
   window.EirinchanUserFlagPreference = {
     clear: clear,
