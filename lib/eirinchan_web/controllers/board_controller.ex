@@ -132,6 +132,7 @@ defmodule EirinchanWeb.BoardController do
             current_moderator: conn.assigns[:current_moderator],
             secure_manage_token: conn.assigns[:secure_manage_token],
             config: config,
+            config_digest: EirinchanWeb.FragmentHash.term_digest(config),
             global_message_html:
               Announcements.global_message_html(config, surround_hr: true, board: board),
             body_class:
@@ -265,6 +266,7 @@ defmodule EirinchanWeb.BoardController do
             secure_manage_token: conn.assigns[:secure_manage_token],
             mobile_client?: conn.assigns[:mobile_client?] || false,
             config: config,
+            config_digest: EirinchanWeb.FragmentHash.term_digest(config),
             global_message_html:
               Announcements.global_message_html(config, surround_hr: true, board: board),
             body_class: PublicControllerHelpers.moderator_body_class(conn, "active-index")
@@ -396,7 +398,7 @@ defmodule EirinchanWeb.BoardController do
         :page_data,
         :backlinks_map,
         :thread_watch_state,
-        :config,
+        :config_digest,
         :global_message_html,
         :current_moderator,
         :secure_manage_token,

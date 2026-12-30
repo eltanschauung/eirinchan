@@ -109,13 +109,13 @@ defmodule EirinchanWeb.PostView do
 
   def public_post_id(post), do: PublicIds.public_id(post)
 
-  def post_fragment_context(board, %Post{} = thread, config, moderator, secure_token, mobile?) do
+  def post_fragment_context(board, %Post{} = thread, config_digest, moderator, secure_token, mobile?) do
     %{
       stamp:
-        FragmentHash.term_digest({
+        FragmentHash.data_digest({
           Map.take(board, [:id, :uri]),
           %{id: thread.id, public_id: public_post_id(thread), slug: thread.slug},
-          config,
+          config_digest,
           moderator,
           secure_token,
           mobile?

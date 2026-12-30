@@ -36,10 +36,13 @@ defmodule EirinchanWeb.FragmentHash do
       else: render.(assigns)
   end
 
-  def term_digest(value) do
+  def term_digest(value), do: data_digest(stable_term(value))
+
+  # Rows from the database contain no compiled regexes. Encode them directly
+  # without rebuilding the entire post tree just to normalize configuration.
+  def data_digest(value) do
     value
-    |> stable_term()
-    |> :erlang.term_to_binary([:deterministic])
+    |> :erlang.term_to_iovec([:deterministic])
     |> then(&:crypto.hash(:sha256, &1))
     |> Base.url_encode64(padding: false)
   end

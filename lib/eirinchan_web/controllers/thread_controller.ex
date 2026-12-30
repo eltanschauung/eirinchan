@@ -67,6 +67,8 @@ defmodule EirinchanWeb.ThreadController do
             watcher_you_count: watcher_you_count
           } = PublicControllerHelpers.watcher_metrics(watcher_snapshot)
 
+          config_digest = EirinchanWeb.FragmentHash.term_digest(config)
+
           render_assigns =
             [
               layout: false,
@@ -87,6 +89,7 @@ defmodule EirinchanWeb.ThreadController do
               current_moderator: conn.assigns[:current_moderator],
               secure_manage_token: conn.assigns[:secure_manage_token],
               config: config,
+              config_digest: config_digest,
               global_message_html:
                 Announcements.global_message_html(config, surround_hr: true, board: board),
               page_num: page_num,
@@ -107,7 +110,7 @@ defmodule EirinchanWeb.ThreadController do
             PostView.post_fragment_context(
               board,
               summary.thread,
-              config,
+              config_digest,
               conn.assigns[:current_moderator],
               conn.assigns[:secure_manage_token],
               conn.assigns[:mobile_client?] || false
@@ -235,7 +238,7 @@ defmodule EirinchanWeb.ThreadController do
         :board,
         :summary_digest,
         :backlinks_map,
-        :config,
+        :config_digest,
         :global_message_html,
         :page_num,
         :current_moderator,
