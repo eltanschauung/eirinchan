@@ -465,10 +465,10 @@
     {
       "label": "maintained:js/user-flag-preference.js",
       "output": "priv/static/js/user-flag-preference.js",
-      "output_bytes": 3855,
+      "output_bytes": 3990,
       "public_path": "/js/user-flag-preference.js",
-      "sha256": "876ff9750801a161b99da5b5a713c1fccf4c9cef4546415a7b5cfca4edcf76a8",
-      "source_bytes": 7988,
+      "sha256": "6d646e26560c67ee093652807949ce6b554554078bbf5f4df01f0e4f624a35ea",
+      "source_bytes": 8403,
       "sources": [
         "assets/js/user-flag-preference.js"
       ]
