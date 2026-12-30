@@ -29,6 +29,31 @@ defmodule Eirinchan.BansTest do
     assert ban_id == ban.id
   end
 
+  test "history keeps inactive matches, CIDRs and separate agent bans within board scope" do
+    board = board_fixture()
+    other = board_fixture()
+    {:ok, exact} = Bans.create_ban(%{board_id: board.id, ip_subnet: "192.0.2.1"})
+    {:ok, _} = Bans.update_ban(exact, %{active: false})
+    {:ok, network} = Bans.create_ban(%{ip_subnet: "192.0.2.0/24"})
+    {:ok, agent} = Bans.create_ban(%{user_agent: "Example/1.0"})
+    {:ok, _} = Bans.create_ban(%{board_id: other.id, ip_subnet: "192.0.2.1"})
+    {:ok, _} = Bans.create_ban(%{ip_subnet: "198.51.100.0/24"})
+
+    assert [active, inactive] = Bans.list_matching_bans("192.0.2.1", board_id: board.id)
+    assert active.id == network.id
+    assert inactive.id == exact.id
+    assert inactive.board.id == board.id
+
+    matches =
+      Bans.list_matching_bans("192.0.2.1",
+        board_ids: [board.id],
+        include_inactive: false,
+        user_agent: "Example/1.0"
+      )
+
+    assert MapSet.new(matches, & &1.id) == MapSet.new([network.id, agent.id])
+  end
+
   test "resolves authenticated cloaks at the ban storage boundary" do
     board = board_fixture()
     IpCrypt.configure_for_request(%{ipcrypt_key: "ban-target-test-key"}, "203.0.113.5")
