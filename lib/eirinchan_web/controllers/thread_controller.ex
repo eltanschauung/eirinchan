@@ -45,7 +45,14 @@ defmodule EirinchanWeb.ThreadController do
 
           backlinks_map = Posts.backlinks_map_for_posts([summary.thread | summary.replies])
           _ = maybe_mark_thread_seen(conn, board, summary)
-          watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn)
+          fragment? = PublicControllerHelpers.fragment_request?(conn.params)
+          fragment_md5? = PublicControllerHelpers.fragment_md5_request?(conn.params)
+
+          # Reply fragments contain no watch controls or sidebar totals.
+          watcher_snapshot =
+            if fragment? or fragment_md5?,
+              do: ThreadWatcher.empty_snapshot(),
+              else: PublicControllerHelpers.watcher_snapshot(conn)
 
           thread_watch =
             PublicControllerHelpers.thread_watch(
@@ -60,8 +67,7 @@ defmodule EirinchanWeb.ThreadController do
             watcher_you_count: watcher_you_count
           } = PublicControllerHelpers.watcher_metrics(watcher_snapshot)
 
-          fragment? = PublicControllerHelpers.fragment_request?(conn.params)
-          fragment_md5? = PublicControllerHelpers.fragment_md5_request?(conn.params)
+          config_digest = EirinchanWeb.FragmentHash.term_digest(config)
 
           render_assigns =
             [
@@ -71,6 +77,7 @@ defmodule EirinchanWeb.ThreadController do
               page_title:
                 "/#{board.uri}/ - #{summary.thread.subject || summary.thread.body || PublicIds.public_id(summary.thread)}",
               summary: summary,
+              summary_digest: summary.content_digest,
               backlinks_map: backlinks_map,
               thread_watch: thread_watch,
               watcher_count: watcher_count,
@@ -82,6 +89,7 @@ defmodule EirinchanWeb.ThreadController do
               current_moderator: conn.assigns[:current_moderator],
               secure_manage_token: conn.assigns[:secure_manage_token],
               config: config,
+              config_digest: config_digest,
               global_message_html:
                 Announcements.global_message_html(config, surround_hr: true, board: board),
               page_num: page_num,
@@ -102,7 +110,7 @@ defmodule EirinchanWeb.ThreadController do
             PostView.post_fragment_context(
               board,
               summary.thread,
-              config,
+              config_digest,
               conn.assigns[:current_moderator],
               conn.assigns[:secure_manage_token],
               conn.assigns[:mobile_client?] || false
@@ -228,10 +236,9 @@ defmodule EirinchanWeb.ThreadController do
       summary.thread.id,
       PublicControllerHelpers.fragment_render_stamp(assigns, [
         :board,
-        :summary,
+        :summary_digest,
         :backlinks_map,
-        :thread_watch,
-        :config,
+        :config_digest,
         :global_message_html,
         :page_num,
         :current_moderator,
@@ -263,7 +270,7 @@ defmodule EirinchanWeb.ThreadController do
           |> Enum.max_by(& &1.id, fn -> summary.thread end)
           |> Map.fetch!(:id)
 
-        ThreadWatcher.mark_seen(browser_ref, board.uri, summary.thread.id, last_seen_post_id)
+        ThreadWatcher.advance_if_watched(browser_ref, board.uri, summary.thread.id, last_seen_post_id)
 
       _ ->
         :ok

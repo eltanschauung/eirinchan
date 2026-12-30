@@ -2,7 +2,6 @@ defmodule EirinchanWeb.ThemeController do
   use EirinchanWeb, :controller
 
   alias Eirinchan.Boards
-  alias Eirinchan.Runtime.Config
   alias Eirinchan.Settings
   alias EirinchanWeb.CookiePolicy
   alias EirinchanWeb.ThemeRegistry
@@ -51,7 +50,7 @@ defmodule EirinchanWeb.ThemeController do
   end
 
   defp preference_cookie_max_age do
-    config = Config.compose(nil, Settings.current_instance_config(), %{})
+    config = Settings.effective_instance_config()
 
     case config.preference_cookie_max_age_seconds do
       value when is_integer(value) and value > 0 -> min(value, 10 * 365 * 86_400)

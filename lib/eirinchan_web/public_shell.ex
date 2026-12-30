@@ -1,7 +1,6 @@
 defmodule EirinchanWeb.PublicShell do
   @moduledoc false
 
-  alias Eirinchan.Runtime.Config
   alias Eirinchan.Posts.PublicIds
   alias Eirinchan.Settings
   alias EirinchanWeb.JsBundles
@@ -50,7 +49,7 @@ defmodule EirinchanWeb.PublicShell do
 
   def head_meta(active_page, opts \\ []) do
     config =
-      Keyword.get(opts, :config) || Config.compose(nil, Settings.current_instance_config(), %{})
+      Keyword.get(opts, :config) || Settings.effective_instance_config()
 
     user_flag_config = Keyword.get(opts, :user_flag_config, config)
 
@@ -237,7 +236,7 @@ defmodule EirinchanWeb.PublicShell do
   defp maybe_add_standalone_live_updater(urls, _active_page, _config), do: urls
 
   defp javascript_config(_active_page) do
-    Config.compose(nil, Settings.current_instance_config(), %{})
+    Settings.effective_instance_config()
   end
 
   def thread_meta(board, thread, config) do

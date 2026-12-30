@@ -2,7 +2,6 @@ defmodule EirinchanWeb.ThreadWatcherController do
   use EirinchanWeb, :controller
 
   alias Eirinchan.{Boards, Settings, ThreadWatcher}
-  alias Eirinchan.Runtime.Config
   alias EirinchanWeb.{Param, ShowYous}
 
   plug :private_watcher
@@ -43,7 +42,7 @@ defmodule EirinchanWeb.ThreadWatcherController do
   end
 
   defp apply_change(:watch, ref, board, %{thread_id: nil, id: thread}, _, _) do
-    limit = Config.compose(nil, Settings.current_instance_config(), %{}).watcher_max_threads
+    limit = Settings.effective_instance_config().watcher_max_threads
 
     with {:ok, _} <-
            ThreadWatcher.watch_thread(ref, board.uri, thread, %{last_seen_post_id: thread},

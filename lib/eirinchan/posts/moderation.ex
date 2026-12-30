@@ -36,7 +36,7 @@ defmodule Eirinchan.Posts.Moderation do
 
   defp do_moderate_delete_post(board, post_id, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo) do
       delete_selected(board, post, repo, config)
@@ -160,7 +160,7 @@ defmodule Eirinchan.Posts.Moderation do
 
   defp do_delete_post_files(board, post_id, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo) do
       case repo.transaction(fn ->
@@ -199,7 +199,7 @@ defmodule Eirinchan.Posts.Moderation do
 
   defp do_ban_subnet_and_delete_files(board, original, moderator, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     result =
       repo.transaction(fn ->
@@ -324,7 +324,7 @@ defmodule Eirinchan.Posts.Moderation do
 
   defp do_delete_post_file(board, post_id, file_index, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo),
          {:ok, normalized_index} <- normalize_file_index(file_index),
@@ -349,7 +349,7 @@ defmodule Eirinchan.Posts.Moderation do
 
   defp do_spoilerize_post_files(board, post_id, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo),
          {:ok, updated_post} <- spoiler_post_files(board, post, :all, config, repo) do
@@ -374,7 +374,7 @@ defmodule Eirinchan.Posts.Moderation do
 
   defp do_spoilerize_post_file(board, post_id, file_index, opts) do
     repo = Keyword.get(opts, :repo, Repo)
-    config = Keyword.get(opts, :config, Config.compose())
+    config = Keyword.get_lazy(opts, :config, &Config.compose/0)
 
     with {:ok, post} <- Posts.get_post(board, post_id, repo: repo),
          {:ok, normalized_index} <- normalize_file_index(file_index),
@@ -410,7 +410,7 @@ defmodule Eirinchan.Posts.Moderation do
     repo = Keyword.get(opts, :repo, Repo)
 
     source_config =
-      Keyword.get(opts, :source_config, Keyword.get(opts, :config, Config.compose()))
+      Keyword.get_lazy(opts, :source_config, fn -> Keyword.get_lazy(opts, :config, &Config.compose/0) end)
 
     target_config = Keyword.get(opts, :target_config, source_config)
 
@@ -507,7 +507,7 @@ defmodule Eirinchan.Posts.Moderation do
     repo = Keyword.get(opts, :repo, Repo)
 
     source_config =
-      Keyword.get(opts, :source_config, Keyword.get(opts, :config, Config.compose()))
+      Keyword.get_lazy(opts, :source_config, fn -> Keyword.get_lazy(opts, :config, &Config.compose/0) end)
 
     target_config = Keyword.get(opts, :target_config, source_config)
 

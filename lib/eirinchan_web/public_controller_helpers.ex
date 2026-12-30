@@ -50,7 +50,7 @@ defmodule EirinchanWeb.PublicControllerHelpers do
   def fragment_render_stamp(assigns, keys) when is_list(assigns) and is_list(keys) do
     keys
     |> Enum.map(&{&1, Keyword.get(assigns, &1)})
-    |> FragmentHash.term_digest()
+    |> FragmentHash.data_digest()
   end
 
   def fragment_not_modified?(conn, fragment_md5) when is_binary(fragment_md5) do

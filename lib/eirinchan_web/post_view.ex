@@ -109,13 +109,13 @@ defmodule EirinchanWeb.PostView do
 
   def public_post_id(post), do: PublicIds.public_id(post)
 
-  def post_fragment_context(board, %Post{} = thread, config, moderator, secure_token, mobile?) do
+  def post_fragment_context(board, %Post{} = thread, config_digest, moderator, secure_token, mobile?) do
     %{
       stamp:
-        FragmentHash.term_digest({
+        FragmentHash.data_digest({
           Map.take(board, [:id, :uri]),
           %{id: thread.id, public_id: public_post_id(thread), slug: thread.slug},
-          config,
+          config_digest,
           moderator,
           secure_token,
           mobile?
@@ -1173,7 +1173,17 @@ defmodule EirinchanWeb.PostView do
 
   defp maybe_add_omitted(parts, _count, _label), do: parts
 
+  # The input is already HTML-escaped. Every supported markup construct
+  # requires at least one of these tokens, including URLs and stickers.
+  @markup_tokens [":", "&gt;", "&lt;", "==", "**", "&#39;&#39;"]
+
   defp format_body_line(line, board, thread, config, opts) do
+    if String.contains?(line, @markup_tokens),
+      do: render_markup(line, board, thread, config, opts),
+      else: line
+  end
+
+  defp render_markup(line, board, thread, config, opts) do
     rendered =
       line
       |> render_plain_urls(config)
@@ -1219,28 +1229,24 @@ defmodule EirinchanWeb.PostView do
     )
   end
 
+  @line_styles %{
+    "stake" => "rotate",
+    "shion" => "glow",
+    "rainbow" => "rainbow",
+    "truth" => "truth",
+    "nipah" => "truthblue",
+    "desire" => "truthgold"
+  }
+  @line_command ~r/^\s*(#{Enum.join(Map.keys(@line_styles), "|")}):(.*)$/u
+
   defp render_line_formatting(line) do
     cond do
       Regex.match?(~r/^\s*&lt;.*$/u, line) ->
         ~s(<span class="quote2">#{line}</span>)
 
-      match = Regex.run(~r/^\s*stake:(.*)$/u, line, capture: :all_but_first) ->
-        ~s(<span class="rotate">#{List.first(match)}</span>)
-
-      match = Regex.run(~r/^\s*shion:(.*)$/u, line, capture: :all_but_first) ->
-        ~s(<span class="glow">#{List.first(match)}</span>)
-
-      match = Regex.run(~r/^\s*rainbow:(.*)$/u, line, capture: :all_but_first) ->
-        ~s(<span class="rainbow">#{List.first(match)}</span>)
-
-      match = Regex.run(~r/^\s*truth:(.*)$/u, line, capture: :all_but_first) ->
-        ~s(<span class="truth">#{List.first(match)}</span>)
-
-      match = Regex.run(~r/^\s*nipah:(.*)$/u, line, capture: :all_but_first) ->
-        ~s(<span class="truthblue">#{List.first(match)}</span>)
-
-      match = Regex.run(~r/^\s*desire:(.*)$/u, line, capture: :all_but_first) ->
-        ~s(<span class="truthgold">#{List.first(match)}</span>)
+      match = Regex.run(@line_command, line, capture: :all_but_first) ->
+        [command, content] = match
+        ~s(<span class="#{Map.fetch!(@line_styles, command)}">#{content}</span>)
 
       match = Regex.run(~r/^\s*==(.*?)==\s*$/u, line, capture: :all_but_first) ->
         ~s(<span class="heading">#{List.first(match)}</span>)

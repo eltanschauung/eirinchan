@@ -131,8 +131,8 @@ defmodule Eirinchan.Bans do
 
     query =
       from ban in Ban,
-        order_by: [desc: ban.active, desc: ban.inserted_at],
-        preload: [:board, :mod_user]
+        where: ^matching_targets(remote_ip, opts),
+        order_by: [desc: ban.active, desc: ban.inserted_at]
 
     query =
       cond do
@@ -155,6 +155,7 @@ defmodule Eirinchan.Bans do
 
     repo.all(query)
     |> Enum.filter(&ban_matches?(&1, remote_ip, opts))
+    |> repo.preload([:board, :mod_user])
   end
 
   @spec active?(Ban.t(), DateTime.t()) :: boolean()
@@ -426,12 +427,20 @@ defmodule Eirinchan.Bans do
 
   defp candidates(ip, opts) do
     now = DateTime.utc_now()
+
+    from b in Ban,
+      where: b.active and (is_nil(b.expires_at) or b.expires_at > ^now),
+      where: ^matching_targets(ip, opts)
+  end
+
+  # History includes expired and inactive rows. Only share the target filter
+  # with enforcement, retaining the exact CIDR check after the SQL prefilter.
+  defp matching_targets(ip, opts) do
     refs = Keyword.get(opts, :cookie_refs, [])
     agent = Eirinchan.ClientMetadata.user_agent(opts[:user_agent])
     address = IpMatching.candidates(ip, :ip_subnet)
     matched = dynamic([b], ^address or b.cookie_ref in ^refs)
-    matched = if agent, do: dynamic([b], ^matched or b.user_agent == ^agent), else: matched
-    from b in Ban, where: b.active and (is_nil(b.expires_at) or b.expires_at > ^now), where: ^matched
+    if agent, do: dynamic([b], ^matched or b.user_agent == ^agent), else: matched
   end
 
   defp ban_matches?(ban, remote_ip, opts) do

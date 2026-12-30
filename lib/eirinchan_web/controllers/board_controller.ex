@@ -3,6 +3,7 @@ defmodule EirinchanWeb.BoardController do
 
   alias Eirinchan.Build
   alias Eirinchan.Posts
+  alias Eirinchan.ThreadWatcher
   alias EirinchanWeb.Announcements
   alias EirinchanWeb.ErrorPages
   alias EirinchanWeb.PublicControllerHelpers
@@ -101,19 +102,17 @@ defmodule EirinchanWeb.BoardController do
             )
           )
 
-        watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn)
+        fragment? = Keyword.get(opts, :fragment?, false)
+        fragment_md5? = Keyword.get(opts, :fragment_md5?, false)
 
-        thread_watch_state =
-          PublicControllerHelpers.thread_watch_state(watcher_snapshot, board.uri)
+        {watcher_snapshot, thread_watch_state} =
+          page_watches(conn, board, page_data.threads, fragment? or fragment_md5?)
 
         %{
           watcher_count: watcher_count,
           watcher_unread_count: watcher_unread_count,
           watcher_you_count: watcher_you_count
         } = PublicControllerHelpers.watcher_metrics(watcher_snapshot)
-
-        fragment? = Keyword.get(opts, :fragment?, false)
-        fragment_md5? = Keyword.get(opts, :fragment_md5?, false)
 
         render_assigns =
           [
@@ -133,6 +132,7 @@ defmodule EirinchanWeb.BoardController do
             current_moderator: conn.assigns[:current_moderator],
             secure_manage_token: conn.assigns[:secure_manage_token],
             config: config,
+            config_digest: EirinchanWeb.FragmentHash.term_digest(config),
             global_message_html:
               Announcements.global_message_html(config, surround_hr: true, board: board),
             body_class:
@@ -236,19 +236,17 @@ defmodule EirinchanWeb.BoardController do
     case Posts.list_threads_page(board, page, config: config) do
       {:ok, page_data} ->
         backlinks_map = page_backlinks_map(page_data)
-        watcher_snapshot = PublicControllerHelpers.watcher_snapshot(conn)
+        fragment? = Keyword.get(opts, :fragment?, false)
+        fragment_md5? = Keyword.get(opts, :fragment_md5?, false)
 
-        thread_watch_state =
-          PublicControllerHelpers.thread_watch_state(watcher_snapshot, board.uri)
+        {watcher_snapshot, thread_watch_state} =
+          page_watches(conn, board, page_data.threads, fragment? or fragment_md5?)
 
         %{
           watcher_count: watcher_count,
           watcher_unread_count: watcher_unread_count,
           watcher_you_count: watcher_you_count
         } = PublicControllerHelpers.watcher_metrics(watcher_snapshot)
-
-        fragment? = Keyword.get(opts, :fragment?, false)
-        fragment_md5? = Keyword.get(opts, :fragment_md5?, false)
 
         render_assigns =
           [
@@ -268,6 +266,7 @@ defmodule EirinchanWeb.BoardController do
             secure_manage_token: conn.assigns[:secure_manage_token],
             mobile_client?: conn.assigns[:mobile_client?] || false,
             config: config,
+            config_digest: EirinchanWeb.FragmentHash.term_digest(config),
             global_message_html:
               Announcements.global_message_html(config, surround_hr: true, board: board),
             body_class: PublicControllerHelpers.moderator_body_class(conn, "active-index")
@@ -362,6 +361,32 @@ defmodule EirinchanWeb.BoardController do
     )
   end
 
+  defp page_watches(conn, board, threads, true) do
+    toggles =
+      case conn.assigns[:browser_ref] do
+        ref when is_binary(ref) ->
+          ThreadWatcher.visible_toggles(ref, board.id, Enum.map(threads, & &1.thread.id))
+
+        _ ->
+          %{}
+      end
+
+    {ThreadWatcher.empty_snapshot(), toggles}
+  end
+
+  defp page_watches(conn, board, threads, false) do
+    snapshot = PublicControllerHelpers.watcher_snapshot(conn)
+    watches = PublicControllerHelpers.thread_watch_state(snapshot, board.uri)
+
+    toggles =
+      for %{thread: thread} <- threads,
+          Map.has_key?(watches, thread.public_id),
+          into: %{},
+          do: {thread.public_id, %{watched: true}}
+
+    {snapshot, toggles}
+  end
+
   defp fragment_cache_key(kind, board, page_data, assigns) do
     {
       :board_fragment_md5,
@@ -373,7 +398,7 @@ defmodule EirinchanWeb.BoardController do
         :page_data,
         :backlinks_map,
         :thread_watch_state,
-        :config,
+        :config_digest,
         :global_message_html,
         :current_moderator,
         :secure_manage_token,

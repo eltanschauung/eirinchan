@@ -263,6 +263,13 @@ defmodule EirinchanWeb.IpAccessAuthControllerTest do
              |> json_response(403)
 
     assert {:ok, _} = Eirinchan.Bans.update_ban(ban, %{active: false})
+
+    # The blocked post also created an independent address ban.
+    assert [%{reason: "VPN"} = address_ban] =
+             Eirinchan.Bans.list_matching_bans(moved.remote_ip, include_inactive: false)
+
+    assert post(moved, "/auth", %{"password" => "door"}).status == 403
+    assert {:ok, _} = Eirinchan.Bans.update_ban(address_ban, %{active: false})
     assert html_response(post(moved, "/auth", %{"password" => "door"}), 200) =~ "Access granted."
   end
 

@@ -131,7 +131,12 @@ defmodule Eirinchan.Posts.ThreadLookup do
           do: max(thread.cached_image_count - post_image_count(thread), 0),
           else: Enum.sum(Enum.map(replies, &post_image_count/1))
 
-      build_thread_view(thread, replies, config, last_posts, stats.reply_count, images)
+      {:ok, summary} = build_thread_view(thread, replies, config, last_posts, stats.reply_count, images)
+
+      # Bind the digest to this immutable cache entry, including extra files.
+      # Never key a rendered response solely on counts or timestamps.
+      digest = :crypto.hash(:sha256, :erlang.term_to_iovec(summary, [:deterministic]))
+      {:ok, Map.put(summary, :content_digest, digest)}
     end)
   end
 

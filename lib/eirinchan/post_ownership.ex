@@ -16,6 +16,22 @@ defmodule Eirinchan.PostOwnership do
 
   def record(_browser_identity, _post_id), do: {:error, :invalid}
 
+  # Keep both identity and board constraints in SQL. This path needs no post
+  # bodies, author metadata or parent threads, even for a whole index page.
+  def owned_public_ids(_browser_identity, _board_id, []), do: MapSet.new()
+
+  def owned_public_ids(browser_identity, board_id, public_ids) do
+    ref = BrowserIdentity.reference(browser_identity)
+
+    from(o in Ownership,
+      join: p in assoc(o, :post),
+      where: o.browser_ref == ^ref and p.board_id == ^board_id and p.public_id in ^public_ids,
+      select: p.public_id
+    )
+    |> Repo.all()
+    |> MapSet.new()
+  end
+
   def owned_post_ids(browser_identity, post_ids)
       when is_binary(browser_identity) and browser_identity != "" and is_list(post_ids) do
     browser_ref = BrowserIdentity.reference(browser_identity)
