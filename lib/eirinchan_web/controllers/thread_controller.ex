@@ -75,6 +75,7 @@ defmodule EirinchanWeb.ThreadController do
               page_title:
                 "/#{board.uri}/ - #{summary.thread.subject || summary.thread.body || PublicIds.public_id(summary.thread)}",
               summary: summary,
+              summary_digest: summary.content_digest,
               backlinks_map: backlinks_map,
               thread_watch: thread_watch,
               watcher_count: watcher_count,
@@ -232,7 +233,7 @@ defmodule EirinchanWeb.ThreadController do
       summary.thread.id,
       PublicControllerHelpers.fragment_render_stamp(assigns, [
         :board,
-        :summary,
+        :summary_digest,
         :backlinks_map,
         :config,
         :global_message_html,
