@@ -4,6 +4,45 @@ defmodule Eirinchan.UploadsTest do
   alias Eirinchan.Uploads
   import Eirinchan.UploadsFixtures, only: [raw_upload_fixture: 2]
 
+  test "GIF thread uploads strip private extensions while keeping animation and timing" do
+    dir = Eirinchan.Scratch.directory()
+    source = Path.join(dir, "thread.gif")
+
+    {_, 0} =
+      System.cmd(
+        "convert",
+        ~w(-size 48x48 -delay 7 xc:red xc:green -loop 3 -set comment private-note) ++ [source]
+      )
+
+    original = File.read!(source)
+    assert original =~ "private-note"
+    upload = %Plug.Upload{path: source, filename: "thread.gif", content_type: "image/gif"}
+
+    assert {:ok, meta} = Uploads.prepare(upload, Eirinchan.Runtime.Config.compose(), op?: true)
+    on_exit(fn -> Uploads.cleanup_prepared(meta) end)
+    refute File.read!(meta.staged_path) =~ "private-note"
+    assert File.read!(source) == original
+    assert {"7 7 ", 0} = System.cmd("identify", ["-format", "%T ", meta.staged_path])
+    assert File.stat!(meta.staged_thumb_path).size > 0
+  end
+
+  if System.find_executable("gifsicle") && System.find_executable("prlimit") do
+    test "thread GIFs exceeding the decoded pixel cache still prepare successfully" do
+      dir = Eirinchan.Scratch.directory()
+      pair = Path.join(dir, "pair.gif")
+      source = Path.join(dir, "many.gif")
+      {_, 0} = System.cmd("convert", ~w(-size 1400x900 -delay 5 xc:red xc:blue) ++ [pair])
+      {_, 0} = System.cmd("gifsicle", ["-o", source | List.duplicate(pair, 80)])
+      upload = %Plug.Upload{path: source, filename: "many.gif", content_type: "image/gif"}
+
+      assert {:ok, meta} = Uploads.prepare(upload, Eirinchan.Runtime.Config.compose(), op?: true)
+      on_exit(fn -> Uploads.cleanup_prepared(meta) end)
+      assert {info, 0} = System.cmd("gifsicle", ["-I", meta.staged_path])
+      assert info =~ "160 images"
+      assert File.stat!(meta.staged_thumb_path).size > 0
+    end
+  end
+
   test "large GIF previews preserve timing, aspect ratio and frame limits" do
     dir = Eirinchan.Scratch.directory()
     source = Path.join(dir, "large.gif")
@@ -14,6 +53,7 @@ defmodule Eirinchan.UploadsTest do
     # Simulate a large canvas without allocating it in the test suite.
     metadata = %{file_type: "image/gif", ext: ".gif", image_width: 4200, image_height: 4200}
     assert :ok = Uploads.regenerate_thumbnail(source, preview, config, metadata, false)
+
     assert {"150x250:4 150x250:4 ", 0} =
              System.cmd("identify", ["-ping", "-format", "%Wx%H:%T ", preview])
   end
@@ -44,6 +84,7 @@ defmodule Eirinchan.UploadsTest do
     end
 
     File.write!(source, "GIF89a")
+
     assert {:error, :upload_failed} =
              Uploads.regenerate_thumbnail(source, preview, config, metadata, false)
   end

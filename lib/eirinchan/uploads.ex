@@ -746,7 +746,44 @@ defmodule Eirinchan.Uploads do
       else: MIME.from_path(name)
   end
 
-  defp normalize_stored_upload(path, config, metadata) do
+  # GIFs have no EXIF orientation to apply. Strip metadata without expanding
+  # the entire animation into ImageMagick's pixel cache.
+  defp normalize_stored_upload(path, config, %{ext: ".gif", file_type: "image/gif"} = metadata) do
+    cond do
+      not Map.get(config, :strip_exif, true) ->
+        :ok
+
+      System.find_executable("gifsicle") && System.find_executable("prlimit") ->
+        strip_gif(path)
+
+      true ->
+        normalize_image(path, config, metadata)
+    end
+  end
+
+  defp normalize_stored_upload(path, config, metadata),
+    do: normalize_image(path, config, metadata)
+
+  defp strip_gif(path) do
+    output = path <> ".clean"
+
+    args =
+      ~w(--as=536870912 --fsize=134217728 -- gifsicle --no-ignore-errors --no-comments --no-names --no-extensions -o) ++
+        [output, path]
+
+    try do
+      with {_, 0} <- Command.run("prlimit", args, stderr_to_stdout: true),
+           :ok <- File.rename(output, path) do
+        :ok
+      else
+        _ -> {:error, :upload_failed}
+      end
+    after
+      File.rm(output)
+    end
+  end
+
+  defp normalize_image(path, config, metadata) do
     if image?(metadata) do
       args =
         []
